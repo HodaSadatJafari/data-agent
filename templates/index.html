@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#101d32">
+  <title>Airline Atlas · Ask your data</title>
+  <link rel="icon" href="{{ url_for('static', filename='favicon.svg') }}" type="image/svg+xml">
+  <link rel="stylesheet" href="{{ url_for('static', filename='app.css') }}">
+  <script src="{{ url_for('static', filename='app.js') }}" defer></script>
+</head>
+<body>
+<svg class="icon-sprite" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+  <symbol id="i-plane" viewBox="0 0 24 24"><path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/></symbol>
+  <symbol id="i-chat" viewBox="0 0 24 24"><path d="M21 11.5a8.4 8.4 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.4 8.4 0 0 1-3.8-.9L3 21l1.9-5.7a8.4 8.4 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.4 8.4 0 0 1 3.8-.9h.5a8.5 8.5 0 0 1 8 8v.5Z"/><path d="M8 11h8M8 15h4"/></symbol>
+  <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+  <symbol id="i-data" viewBox="0 0 24 24"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 4 16 4 16 0V5M4 12c0 4 16 4 16 0"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/></symbol>
+  <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 7h6m4 0h6M4 17h10m4 0h2"/><circle cx="12" cy="7" r="2"/><circle cx="16" cy="17" r="2"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></symbol>
+  <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5"/></symbol>
+  <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V4H4v12h4"/></symbol>
+  <symbol id="i-up" viewBox="0 0 24 24"><path d="M7 10v11H3V10h4Zm0 0 5-8c3 0 2 5 1 8h6c2 0 2 2 1 5l-2 6H7"/></symbol>
+  <symbol id="i-flag" viewBox="0 0 24 24"><path d="M4 22V3m0 1c5-4 10 4 16 0v12c-6 4-11-4-16 0"/></symbol>
+  <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></symbol>
+  <symbol id="i-bars" viewBox="0 0 24 24"><path d="M4 20h16M7 16V9m5 7V4m5 12v-5"/></symbol>
+  <symbol id="i-help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9 8a3 3 0 0 1 6 0c0 2-3 2-3 5m0 3v1"/></symbol>
+</svg>
+<a class="skip-link" href="#main">Skip to content</a>
+<div class="app-shell">
+  <aside class="sidebar">
+    <a class="brand" href="/" aria-label="Airline Atlas home"><span class="brand-mark"><svg><use href="#i-plane"/></svg></span><span>airline<span class="brand-light">atlas</span><small>EXPLORE IN PLAIN LANGUAGE</small></span></a>
+    <div class="workspace-label">WORKSPACE</div>
+    <nav aria-label="Main navigation">
+      <button class="nav-item active" data-view="ask" aria-current="page"><svg><use href="#i-chat"/></svg>Ask your data<span class="nav-key">⌘ K</span></button>
+      <button class="nav-item" data-view="history"><svg><use href="#i-clock"/></svg>Recent questions<span id="history-count" class="nav-count">0</span></button>
+      <button class="nav-item" data-view="schema"><svg><use href="#i-data"/></svg>Explore the dataset</button>
+    </nav>
+    <div class="sidebar-divider"></div>
+    <div class="recent-heading">RECENT IN THIS TAB</div>
+    <div id="recent-list" class="recent-list"><p>Your questions will appear here.</p></div>
+    <div class="sidebar-bottom">
+      <div class="dataset-tile"><span class="dataset-icon"><svg><use href="#i-data"/></svg></span><div><strong>Airline demo</strong><small>PostgreSQL · sample data</small></div><span class="pill-dark">LOCAL</span></div>
+      <button class="help-button" id="help-button"><svg><use href="#i-help"/></svg>How to test this app</button>
+      <p class="sidebar-footnote">Explore freely. Your data stays read-only.</p>
+    </div>
+  </aside>
+
+  <div class="workspace">
+    <header class="topbar"><div><span class="breadcrumb-muted">Workspace</span><span class="breadcrumb-slash">/</span><strong>Airline demo</strong></div><div class="connection" id="connection" role="status"><span class="status-dot"></span><span id="connection-text">Checking connection</span></div></header>
+    <main id="main" tabindex="-1">
+      <section id="ask-view" class="view">
+        <div class="page-heading"><div class="eyebrow">A NEW WAY TO EXPLORE</div><h1>Good questions. Clear answers.</h1><p>Explore airline bookings and flights. Just ask in your own words.</p></div>
+        <div class="stats-strip" aria-label="Dataset overview">
+          <div class="stat"><span class="stat-icon blue"><svg><use href="#i-plane"/></svg></span><div><span class="stat-label">Flight records</span><strong id="flight-count">—</strong></div></div>
+          <div class="stat"><span class="stat-icon green"><svg><use href="#i-data"/></svg></span><div><span class="stat-label">Bookings</span><strong id="booking-count">—</strong></div></div>
+          <div class="stat"><span class="stat-icon purple"><svg><use href="#i-clock"/></svg></span><div><span class="stat-label">Dataset reference date</span><strong id="reference-date">—</strong></div></div>
+        </div>
+        <div id="setup-message" class="notice" role="status" hidden></div>
+        <form id="question-form" class="question-card">
+          <label for="question" class="question-label"><svg><use href="#i-chat"/></svg>What would you like to know?</label>
+          <textarea id="question" name="question" placeholder="For example, which airports have the most departing flights?" maxlength="2000" rows="3" required></textarea>
+          <div class="composer-footer"><span class="composer-hint">Each question starts fresh. <span class="keyboard-hint">Ctrl / ⌘ + Enter to ask</span></span><button class="primary-button" id="ask-button" type="submit"><svg><use href="#i-search"/></svg><span>Ask data</span></button></div>
+          <details class="settings"><summary><svg><use href="#i-sliders"/></svg>Answer settings<span id="settings-label">Standard · up to 50 rows</span></summary><div class="settings-grid">
+            <label>Answer approach<select id="approach"><option value="baseline">Standard</option><option value="few-shot">Guided by examples</option></select></label>
+            <label>Maximum result rows<select id="max-rows"><option value="25">25 rows</option><option value="50" selected>50 rows</option><option value="100">100 rows</option></select></label>
+            <label class="checkbox-label"><input id="summarize" type="checkbox" checked><span>Include a written answer<small>Uses an additional model request</small></span></label>
+          </div></details>
+        </form>
+        <div id="request-error" class="error-message" role="alert" hidden></div>
+        <div id="loading" class="loading-card" role="status" hidden><span class="spinner"></span><div><strong>Finding an answer in your data…</strong><p>This can take a moment. We’ll show the results here.</p></div></div>
+
+        <section id="answer-panel" class="answer-panel" aria-labelledby="answer-heading" hidden>
+          <div class="answer-heading-row"><span class="answer-badge"><svg><use href="#i-check"/></svg><span id="answer-status">Answer ready</span></span><button id="new-question" class="text-button" type="button">Ask another question</button></div><p id="answer-time" class="muted"></p>
+          <h2 id="answer-heading"></h2><p id="answer-text" class="answer-text"></p><div id="answer-warning" class="notice" role="status" hidden></div>
+          <div id="results-section" class="results-section" hidden><div class="results-header"><div><h3>Results</h3><span id="row-count" class="muted"></span></div><a id="download-csv" class="secondary-button"><svg><use href="#i-download"/></svg>Download CSV</a></div><div id="result-table" class="table-scroll" tabindex="0" aria-label="Query results"></div><div class="table-footer"><span id="table-page" class="muted"></span><div><button id="previous-page" class="text-button" type="button">Previous</button><button id="next-page" class="text-button" type="button">Next</button></div></div></div>
+          <details id="query-details" class="query-details"><summary>View SQL and answer details</summary><div class="query-toolbar"><span>POSTGRESQL</span><button id="copy-sql" class="text-button" type="button"><svg><use href="#i-copy"/></svg>Copy SQL</button></div><pre><code id="sql-code"></code></pre><p id="query-explanation"></p><p id="run-metadata" class="muted"></p></details>
+          <div class="feedback-section"><div class="feedback-heading"><span>Was this answer helpful?</span><div><button class="feedback-button" data-rating="helpful" type="button"><svg><use href="#i-up"/></svg>Helpful</button><button class="feedback-button" data-rating="incorrect" type="button"><svg><use href="#i-flag"/></svg>Something’s off</button></div></div><form id="feedback-form" hidden><label for="feedback-note">Anything you’d like us to know? <span class="muted">(optional)</span></label><textarea id="feedback-note" maxlength="2000" rows="2" placeholder="Tell us what you expected, or what could be improved."></textarea><button class="secondary-button" id="feedback-submit" type="submit">Send feedback</button></form><p id="feedback-message" role="status" hidden></p></div>
+        </section>
+
+        <section id="suggestions" class="suggestions"><div class="section-heading"><h2>A little inspiration</h2><span>Pick a question to get started</span></div><div class="suggestion-grid">
+          <button class="suggestion" data-question="How many flights are in the database, including every status?"><span class="suggestion-icon blue"><svg><use href="#i-plane"/></svg></span><span class="suggestion-category">FLIGHTS</span><strong>How many flights are there?</strong><span>Start with a simple overview</span></button>
+          <button class="suggestion" data-question="What is the total booking amount by UTC calendar month? Show the month and total amount, sorted by month."><span class="suggestion-icon green"><svg><use href="#i-bars"/></svg></span><span class="suggestion-category">BOOKINGS</span><strong>How do booking amounts change?</strong><span>Explore monthly totals</span></button>
+          <button class="suggestion" data-question="Which five countries have the most airports? Show country and airport count, sorted by count descending and country ascending."><span class="suggestion-icon purple"><svg><use href="#i-data"/></svg></span><span class="suggestion-category">AIRPORTS</span><strong>Where are the most airports?</strong><span>Compare the top five countries</span></button>
+          <button class="suggestion" data-question="What is the average signed departure delay in minutes for flights with a non-null actual departure? Include early departures as negative values and round to two decimal places."><span class="suggestion-icon orange"><svg><use href="#i-clock"/></svg></span><span class="suggestion-category">OPERATIONS</span><strong>How late do flights leave?</strong><span>Understand average departure delays</span></button>
+        </div></section>
+        <footer class="main-footer"><span><svg><use href="#i-data"/></svg>Sample airline data · Questions and results are saved locally for testing.</span><span>Check important answers against the source data.</span></footer>
+      </section>
+      <section id="history-view" class="view" hidden><div class="page-heading"><div class="eyebrow">YOUR EXPLORATION</div><h1>Recent questions</h1><p>Revisit answers from this tab without running a question again.</p></div><div class="section-heading"><h2>Question history</h2><button id="clear-history" class="text-button" type="button">Clear this tab’s history</button></div><div id="history-list"></div></section>
+      <section id="schema-view" class="view" hidden><div class="page-heading"><div class="eyebrow">KNOW YOUR DATA</div><h1>A closer look at the dataset.</h1><p>Browse the tables and fields available for your questions.</p></div><div class="notice">This is historical sample data. Relative dates use the dataset’s reference clock, not today.</div><div id="schema-list" class="schema-grid"></div></section>
+    </main>
+  </div>
+</div>
+<dialog id="help-dialog"><div class="dialog-header"><h2>Try a question. Tell us what you think.</h2><button id="close-help" class="icon-button" aria-label="Close help"><svg><use href="#i-close"/></svg></button></div><p>Choose an example or type a question about airline bookings, flights, airports, or delays.</p><ol><li>Select <strong>Ask data</strong> and wait for an answer.</li><li>Explore the results, or open <strong>View SQL and answer details</strong> to see how the answer was found.</li><li>Choose <strong>Helpful</strong> or <strong>Something’s off</strong> to share feedback.</li></ol><p>Questions are independent. In answer settings, you can try the standard approach or one guided by examples. Both use the same read-only database.</p><p class="muted">Questions, generated SQL, results, and feedback are stored locally for testing. Your question and schema—and results when a written answer is requested—are sent to OpenAI.</p></dialog>
+</body>
+</html>

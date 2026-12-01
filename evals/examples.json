@@ -1,0 +1,10 @@
+[
+  {
+    "question": "How many distinct passengers occur in tickets? Return passenger_count.",
+    "sql": "SELECT count(DISTINCT passenger_id) AS passenger_count FROM bookings.tickets"
+  },
+  {
+    "question": "Show the three cheapest individual flight segments, with ticket_no, flight_id, price. Sort by price, then ticket_no, then flight_id ascending.",
+    "sql": "SELECT ticket_no, flight_id, price FROM bookings.segments ORDER BY price, ticket_no, flight_id LIMIT 3"
+  }
+]

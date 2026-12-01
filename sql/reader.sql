@@ -1,0 +1,10 @@
+CREATE ROLE airline_reader LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION;
+GRANT CONNECT ON DATABASE demo TO airline_reader;
+REVOKE CREATE ON SCHEMA public FROM PUBLIC;
+REVOKE TEMPORARY ON DATABASE demo FROM PUBLIC;
+GRANT USAGE ON SCHEMA bookings TO airline_reader;
+GRANT SELECT ON ALL TABLES IN SCHEMA bookings TO airline_reader;
+ALTER ROLE airline_reader SET default_transaction_read_only = on;
+ALTER ROLE airline_reader SET statement_timeout = '15s';
+ALTER ROLE airline_reader SET search_path = bookings, public;
+ALTER ROLE airline_reader SET bookings.lang = 'en';

@@ -1,0 +1,63 @@
+{
+  "name": "airline-v1",
+  "description": "Execution correctness on the 2025-09-01 three-month airline demo. Output columns must follow the order requested; aliases do not matter. All dates use UTC.",
+  "cases": [
+    {
+      "id": "flight_count",
+      "tags": ["easy", "count"],
+      "question": "How many flights are in the database, including every status? Return one column: flight_count.",
+      "reference_sql": "SELECT count(*) AS flight_count FROM bookings.flights",
+      "ordered": false,
+      "known_rows": [[21758]]
+    },
+    {
+      "id": "cancelled_flight_count",
+      "tags": ["easy", "filter", "null-semantics"],
+      "question": "How many flights have status Cancelled? Return one column: cancelled_count. A missing actual departure alone does not mean cancellation.",
+      "reference_sql": "SELECT count(*) AS cancelled_count FROM bookings.flights WHERE status = 'Cancelled'",
+      "ordered": false
+    },
+    {
+      "id": "flights_by_status",
+      "tags": ["easy", "grouping"],
+      "question": "Count flights for each status. Return columns in this order: status, flight_count. Any row order is acceptable.",
+      "reference_sql": "SELECT status, count(*) AS flight_count FROM bookings.flights GROUP BY status",
+      "ordered": false
+    },
+    {
+      "id": "monthly_booking_amount",
+      "tags": ["medium", "dates", "aggregation"],
+      "question": "For every UTC calendar month represented in bookings, what is the sum of total_amount? Return columns in this order: month as text YYYY-MM, total_amount. Sort by month ascending. Count each booking once; do not infer a currency.",
+      "reference_sql": "SELECT to_char(book_date AT TIME ZONE 'UTC', 'YYYY-MM') AS month, sum(total_amount) AS total_amount FROM bookings.bookings GROUP BY 1 ORDER BY 1",
+      "ordered": true
+    },
+    {
+      "id": "top_departure_airports",
+      "tags": ["hard", "join", "temporal-join", "top-k"],
+      "question": "Which five departure airports have the most scheduled flight records across all dates and statuses? Count actual flight records, not route definitions. Return columns in this order: departure_airport code, flight_count. Sort by count descending, breaking ties by airport code ascending. Use the route validity period when relating flights to routes, or use timetable.",
+      "reference_sql": "SELECT departure_airport, count(*) AS flight_count FROM bookings.timetable GROUP BY departure_airport ORDER BY flight_count DESC, departure_airport ASC LIMIT 5",
+      "ordered": true
+    },
+    {
+      "id": "average_departure_delay",
+      "tags": ["medium", "time-arithmetic", "null-semantics"],
+      "question": "What is the average signed departure delay in minutes over all flights with a non-null actual_departure? Calculate actual_departure minus scheduled_departure, including negative values for early departures. Return one numeric column rounded to two decimal places: average_delay_minutes.",
+      "reference_sql": "SELECT round(avg(extract(epoch FROM (actual_departure - scheduled_departure)) / 60), 2) AS average_delay_minutes FROM bookings.flights WHERE actual_departure IS NOT NULL",
+      "ordered": false
+    },
+    {
+      "id": "multi_ticket_booking_amount",
+      "tags": ["hard", "join", "double-counting"],
+      "question": "What is the sum of total_amount for bookings with more than one ticket? Count each qualifying booking's total_amount exactly once, regardless of how many tickets it contains. Return one column: total_amount.",
+      "reference_sql": "SELECT sum(b.total_amount) AS total_amount FROM bookings.bookings b WHERE b.book_ref IN (SELECT t.book_ref FROM bookings.tickets t GROUP BY t.book_ref HAVING count(*) > 1)",
+      "ordered": false
+    },
+    {
+      "id": "last_seven_days_bookings",
+      "tags": ["medium", "relative-date", "boundary"],
+      "question": "How many bookings were made in the seven days immediately before the dataset reference time bookings.now()? Use the half-open interval [bookings.now() minus 7 days, bookings.now()). Return one column: booking_count.",
+      "reference_sql": "SELECT count(*) AS booking_count FROM bookings.bookings WHERE book_date >= bookings.now() - INTERVAL '7 days' AND book_date < bookings.now()",
+      "ordered": false
+    }
+  ]
+}
