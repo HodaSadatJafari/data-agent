@@ -227,7 +227,7 @@
                     </select></label
                   >
                   <label class="checkbox-label"
-                    ><input id="summarize" type="checkbox" checked /><span
+                    ><input id="summarize" type="checkbox" /><span
                       >Include a written answer<small
                         >Uses an additional model request</small
                       ></span
@@ -476,12 +476,12 @@
       <p class="muted">
         {% if public_demo %}Questions, generated SQL, results, and feedback are
         stored by this test service for evaluation. Answers remain available for
-        {{ retention_days }} days. Failed requests are also stored for evaluation.
-        A hashed network identifier is used for request limits. Please
-        avoid entering private information.{% else %}Questions, generated SQL,
-        results, and feedback are stored locally for testing.{% endif %} Your
-        question and schema—and results when a written answer is requested—are
-        sent to OpenAI.
+        {{ retention_days }} days. Failed requests are also stored for
+        evaluation. A hashed network identifier is used for request limits.
+        Please avoid entering private information.{% else %}Questions, generated
+        SQL, results, and feedback are stored locally for testing.{% endif %}
+        Your question and schema—and results when a written answer is
+        requested—are sent to {{ provider_label }}.
       </p>
     </dialog>
   </body>

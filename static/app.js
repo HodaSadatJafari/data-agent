@@ -311,7 +311,7 @@ async function loadStatus() {
     $("#setup-message").hidden = ready;
     if (!ready)
       $("#setup-message").textContent =
-        "The dataset is connected. Ask the app owner to add an OpenAI API key to .env, restart the app, and reload this page.";
+        `The dataset is connected. Ask the app owner to configure the ${data.provider_label} API key (${data.api_key_name}) and reload this page.`;
   } catch (error) {
     $("#connection").classList.add("unavailable");
     $("#connection-text").textContent = "Database unavailable";

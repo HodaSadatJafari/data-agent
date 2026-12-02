@@ -23,12 +23,16 @@ from flask import (
     render_template,
     request,
 )
-from openai import AuthenticationError, OpenAI, OpenAIError, RateLimitError
+from openai import (
+    AuthenticationError,
+    BadRequestError,
+    OpenAIError,
+    RateLimitError,
+)
 from werkzeug.exceptions import HTTPException
 from werkzeug.middleware.proxy_fix import ProxyFix
 
 from airline import (
-    DEFAULT_MODEL,
     ROOT,
     connect,
     execute_query,
@@ -36,7 +40,15 @@ from airline import (
     inspect_database,
     summarize_result,
 )
-from config import load_local_environment, retention_days
+from config import (
+    llm_key_name,
+    llm_label,
+    llm_model,
+    llm_provider,
+    load_local_environment,
+    retention_days,
+)
+from llm import create_client
 from storage import DemoLimitReached, FileStore, PostgresStore
 
 
@@ -49,15 +61,52 @@ def request_stage(stage, **details):
         g.failure_context.update(stage=stage, **details)
 
 
+def api_error_details(exc):
+    """Capture provider identifiers without saving raw errors or credentials."""
+    if not isinstance(exc, OpenAIError):
+        return {}
+    details = {}
+    for source, target in (
+        ("code", "api_error_code"),
+        ("param", "api_error_param"),
+        ("request_id", "api_request_id"),
+        ("status_code", "api_status"),
+    ):
+        value = getattr(exc, source, None)
+        if isinstance(value, (str, int)):
+            details[target] = value[:200] if isinstance(value, str) else value
+    return details
+
+
 def friendly_error(exc):
+    provider = llm_label()
     if isinstance(exc, RateLimitError):
+        if exc.code in (
+            "credit_balance_exhausted",
+            "insufficient_quota",
+            "billing_hard_limit_reached",
+            "organization_spend_limit_exceeded",
+            "organization_usage_limit_exceeded",
+        ):
+            return (
+                f"The {provider} API has no available credits or has reached its usage limit. "
+                "Ask the app owner to check API billing and limits; waiting alone will not fix this.",
+                503,
+            )
         return (
-            "The model is receiving too many requests. Wait a minute, then try again.",
+            f"The {provider} API request or token rate limit has been reached. "
+            "Try again later or ask the app owner to check API limits.",
             429,
+        )
+    if isinstance(exc, BadRequestError) and exc.code == "unsupported_parameter":
+        return (
+            "The selected model does not support one of the request settings. "
+            "Ask the app owner to check the model configuration.",
+            502,
         )
     if isinstance(exc, AuthenticationError):
         return (
-            "The API key was not accepted. Ask the app owner to check the OpenAI configuration.",
+            f"The API key was not accepted. Ask the app owner to check the {provider} configuration.",
             503,
         )
     if isinstance(exc, psycopg.errors.QueryCanceled):
@@ -73,7 +122,10 @@ def friendly_error(exc):
     if isinstance(exc, psycopg.Error):
         return "The generated query could not run. Try rephrasing your question.", 422
     if isinstance(exc, OpenAIError):
-        return "The model could not finish this request. Please try again shortly.", 502
+        return (
+            f"The {provider} model could not finish this request. Please try again shortly.",
+            502,
+        )
     if isinstance(exc, sqlglot.errors.SqlglotError):
         return (
             "The model returned SQL that could not be understood. Try rephrasing your question.",
@@ -83,18 +135,14 @@ def friendly_error(exc):
 
 
 def answer_question(question, approach, max_rows, summarize):
-    if not os.getenv("OPENAI_API_KEY"):
-        raise ValueError(
-            "An OpenAI API key has not been configured. Ask the app owner to add it to .env."
-        )
-    model = os.getenv("OPENAI_MODEL", DEFAULT_MODEL)
+    model = llm_model()
     examples = (
         json.loads((ROOT / "evals/examples.json").read_text())
         if approach == "few-shot"
         else None
     )
     started = time.monotonic()
-    client = OpenAI(timeout=60, max_retries=0)
+    client = create_client()
     usage = {"input_tokens": 0, "output_tokens": 0}
 
     def add_usage(response):
@@ -112,6 +160,8 @@ def answer_question(question, approach, max_rows, summarize):
             "question": question,
             "approach": approach,
             "model": model,
+            "provider": llm_provider(),
+            "summarize": summarize,
             "explanation": plan.explanation,
             "sql": None,
             "result": None,
@@ -144,6 +194,7 @@ def answer_question(question, approach, max_rows, summarize):
                             **g.failure_context,
                             "error_type": type(exc).__name__,
                             "error": data["warning"],
+                            **api_error_details(exc),
                         }
                     data["answer"] = (
                         "The query completed. Review the results below; an answer summary is unavailable."
@@ -259,7 +310,8 @@ def create_app(config=None, answer_service=None, status_service=None, store=None
                 "path": request.path[:500],
                 "http_status": response.status_code,
                 "input": payload,
-                "model": os.getenv("OPENAI_MODEL", DEFAULT_MODEL),
+                "model": llm_model(),
+                "provider": llm_provider(),
                 "elapsed_seconds": round(
                     time.monotonic() - getattr(g, "request_started", time.monotonic()),
                     2,
@@ -295,6 +347,7 @@ def create_app(config=None, answer_service=None, status_service=None, store=None
             "index.html",
             public_demo=hosted,
             retention_days=app.config["DATA_RETENTION_DAYS"],
+            provider_label=llm_label(),
         )
 
     @app.get("/api/status")
@@ -302,9 +355,12 @@ def create_app(config=None, answer_service=None, status_service=None, store=None
         try:
             return jsonify(
                 **serve_status(),
-                model=os.getenv("OPENAI_MODEL", DEFAULT_MODEL),
+                model=llm_model(),
+                provider=llm_provider(),
+                provider_label=llm_label(),
+                api_key_name=llm_key_name(),
                 dataset_scope=os.getenv("PUBLIC_DEMO_LABEL", ""),
-                api_configured=bool(os.getenv("OPENAI_API_KEY")),
+                api_configured=bool(os.getenv(llm_key_name())),
             )
         except (psycopg.Error, ValueError) as exc:
             request_stage("database_status", error_type=type(exc).__name__)
@@ -319,7 +375,7 @@ def create_app(config=None, answer_service=None, status_service=None, store=None
         question = body.get("question")
         approach = body.get("approach", "baseline")
         max_rows = body.get("max_rows", 50)
-        summarize = body.get("summarize", True)
+        summarize = body.get("summarize", False)
         if not isinstance(question, str) or not 1 <= len(question.strip()) <= 2000:
             return jsonify(
                 error="Enter a question between 1 and 2,000 characters."
@@ -372,6 +428,7 @@ def create_app(config=None, answer_service=None, status_service=None, store=None
             sqlglot.errors.SqlglotError,
         ) as exc:
             g.failure_context["error_type"] = type(exc).__name__
+            g.failure_context.update(api_error_details(exc))
             message, code = friendly_error(exc)
             return jsonify(error=message), code
         finally:

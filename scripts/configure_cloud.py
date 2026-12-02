@@ -18,7 +18,14 @@ from psycopg import sql
 from psycopg.conninfo import conninfo_to_dict, make_conninfo
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from config import DEFAULT_MODEL, ROOT, load_local_environment, retention_days
+from config import (
+    ROOT,
+    llm_key_name,
+    llm_model,
+    llm_provider,
+    load_local_environment,
+    retention_days,
+)
 from storage import BOOTSTRAP_SQL
 
 
@@ -107,8 +114,8 @@ def configure(admin_url, sample):
         )
     if params.get("sslmode") not in ("require", "verify-ca", "verify-full"):
         raise ValueError("The hosted admin connection must require TLS.")
-    if not os.getenv("OPENAI_API_KEY"):
-        raise ValueError("OPENAI_API_KEY is missing from .env.")
+    if not os.getenv(llm_key_name()):
+        raise ValueError(f"{llm_key_name()} is missing from .env.")
     if not (ROOT / ".vercel/project.json").exists():
         raise ValueError("Run vercel link before configuring production secrets.")
     with psycopg.connect(admin_url, autocommit=True) as conn:
@@ -158,8 +165,7 @@ def configure(admin_url, sample):
         # Keep Neon's integration-managed DATABASE_URL unchanged.
         values["AIRLINE_DATABASE_URL"] = values.pop("DATABASE_URL")
         values.update(
-            OPENAI_API_KEY=os.environ["OPENAI_API_KEY"],
-            OPENAI_MODEL=os.getenv("OPENAI_MODEL", DEFAULT_MODEL),
+            LLM_PROVIDER=llm_provider(),
             APP_RATE_LIMIT_SALT=secrets.token_urlsafe(32),
             PUBLIC_DEMO_LABEL="Public testing sample: 20,000 bookings and their related tickets. Booking amounts and ticket counts describe this smaller sample; airport and flight tables are complete.",
             DEMO_DAILY_LIMIT="200",
@@ -167,11 +173,16 @@ def configure(admin_url, sample):
             DEMO_MINUTE_LIMIT="3",
             DATA_RETENTION_DAYS=str(retention_days()),
         )
+        values[llm_key_name()] = os.environ[llm_key_name()]
+        values["GROQ_MODEL" if llm_provider() == "groq" else "OPENAI_MODEL"] = (
+            llm_model()
+        )
         for name, value in values.items():
             secret_names = {
                 "APP_DATABASE_URL",
                 "AIRLINE_DATABASE_URL",
                 "OPENAI_API_KEY",
+                "GROQ_API_KEY",
                 "APP_RATE_LIMIT_SALT",
             }
             visibility = "--sensitive" if name in secret_names else "--no-sensitive"

@@ -12,7 +12,9 @@ from airline import (
     ask,
     connect,
     execute_query,
+    generate_plan,
     inspect_database,
+    summarize_result,
     validate_sql,
 )
 
@@ -22,6 +24,32 @@ OBJECTS = {
 
 
 class SQLValidationTests(unittest.TestCase):
+    def test_model_options_support_gpt4o_without_changing_luna_effort(self):
+        for model in ("gpt-4o-mini", "gpt-4o-mini-2024-07-18", "gpt-6-luna"):
+            with self.subTest(model=model):
+                client = Mock()
+                client.responses.parse.return_value.output_parsed = QueryPlan(
+                    sql="SELECT 1", explanation="One."
+                )
+                generate_plan(client, model, "One?", {"objects": {}})
+                summarize_result(
+                    client,
+                    model,
+                    "One?",
+                    "SELECT 1",
+                    {"columns": ["n"], "rows": [[1]]},
+                    "One.",
+                )
+                for call in (
+                    client.responses.parse.call_args,
+                    client.responses.create.call_args,
+                ):
+                    self.assertEqual(call.kwargs["model"], model)
+                    if model.startswith("gpt-4o"):
+                        self.assertNotIn("reasoning", call.kwargs)
+                    else:
+                        self.assertEqual(call.kwargs["reasoning"], {"effort": "low"})
+
     def test_analytical_queries(self):
         queries = [
             "SELECT count(*) FROM bookings.flights;",

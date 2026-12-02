@@ -7,7 +7,9 @@ from decimal import Decimal
 from pathlib import Path
 from unittest.mock import MagicMock, Mock, patch
 
+import httpx2
 import psycopg
+from openai import RateLimitError
 
 from airline import QueryPlan
 from storage import FileStore
@@ -37,6 +39,9 @@ def example_answer(*args):
 
 class WebTests(unittest.TestCase):
     def setUp(self):
+        environment = patch.dict(os.environ, {"LLM_PROVIDER": "openai"})
+        environment.start()
+        self.addCleanup(environment.stop)
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.directory = Path(directory.name)
@@ -108,7 +113,7 @@ class WebTests(unittest.TestCase):
         )
         self.assertEqual(response.status_code, 200)
         data = response.json
-        self.service.assert_called_once_with("How many flights?", "few-shot", 25, True)
+        self.service.assert_called_once_with("How many flights?", "few-shot", 25, False)
         self.assertEqual(data["result"]["rows"], [["21758"]])
         self.assertTrue((self.directory / "runs" / f"{data['id']}.json").is_file())
         csv = self.client.get(f"/api/runs/{data['id']}/csv")
@@ -221,6 +226,42 @@ class WebTests(unittest.TestCase):
         self.assertEqual(code, 422)
         self.assertIn("narrowing", message)
 
+    def test_billing_and_rate_limits_have_distinct_messages_and_saved_codes(self):
+        for code, status in (
+            ("credit_balance_exhausted", 503),
+            ("rate_limit_exceeded", 429),
+        ):
+            with self.subTest(code=code):
+                self.service.side_effect = RateLimitError(
+                    "private provider details",
+                    response=httpx2.Response(
+                        429,
+                        request=httpx2.Request(
+                            "POST", "https://api.openai.com/v1/responses"
+                        ),
+                        headers={"x-request-id": "test-request"},
+                    ),
+                    body={"code": code, "message": "private provider details"},
+                )
+                response = self.client.post("/api/ask", json={"question": code})
+                self.assertEqual(response.status_code, status)
+                self.assertIn(
+                    "credits" if status == 503 else "token rate limit",
+                    response.json["error"],
+                )
+        failures = [
+            json.loads(path.read_text())
+            for path in (self.directory / "failed-requests").glob("*.json")
+        ]
+        self.assertEqual(
+            {failure["api_error_code"] for failure in failures},
+            {"credit_balance_exhausted", "rate_limit_exceeded"},
+        )
+        self.assertTrue(
+            all(failure["api_request_id"] == "test-request" for failure in failures)
+        )
+        self.assertNotIn("private provider details", json.dumps(failures))
+
     def test_unknown_run_is_not_found(self):
         self.assertEqual(self.client.get("/api/runs/not-a-uuid/csv").status_code, 404)
         self.assertEqual(
@@ -242,7 +283,7 @@ class WebTests(unittest.TestCase):
         response = Mock(usage=None)
         with (
             patch.dict("os.environ", {"OPENAI_API_KEY": "test-only"}),
-            patch("web.OpenAI"),
+            patch("web.create_client"),
             patch("web.connect", return_value=MagicMock()),
             patch(
                 "web.inspect_database",
@@ -266,7 +307,9 @@ class WebTests(unittest.TestCase):
         ):
             data = answer_question("Example", "baseline", 50, True)
             self.service.side_effect = answer_question
-            response = self.client.post("/api/ask", json={"question": "Example"})
+            response = self.client.post(
+                "/api/ask", json={"question": "Example", "summarize": True}
+            )
         self.assertEqual(data["status"], "answered")
         self.assertEqual(data["result"]["rows"], [(1,)])
         self.assertEqual(data["warning"], "Summary was incomplete.")

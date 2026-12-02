@@ -22,9 +22,19 @@ python3 -m venv .venv
 cp .env.example .env
 ```
 
-Add `OPENAI_API_KEY` to `.env`. The default model is `gpt-6-luna`; override
-`OPENAI_MODEL` to use another model. Existing process environment variables take
-precedence over `.env`.
+Create a [Groq API key](https://console.groq.com/keys) and add it to `.env`:
+
+```dotenv
+LLM_PROVIDER=groq
+GROQ_API_KEY=your-key-here
+GROQ_MODEL=openai/gpt-oss-120b
+```
+
+To use OpenAI instead, set `LLM_PROVIDER=openai`, `OPENAI_API_KEY`, and
+`OPENAI_MODEL` (default `gpt-6-luna`). Existing configurations without
+`LLM_PROVIDER` continue to use OpenAI. Each provider uses only its own API key;
+there is no automatic fallback to a paid provider. Existing process environment
+variables take precedence over `.env`.
 
 Put the extracted `demo-20250901-3m.sql` in `data/`, then initialize the database:
 
@@ -65,9 +75,9 @@ out of Git; Vercel uploads exclude them too.
 
 # Command-line questions
 .venv/bin/python airline.py 'How many flights are there?'
-.venv/bin/python airline.py --no-summary 'How many bookings are there?'
+.venv/bin/python airline.py --summary 'How many bookings are there?'
 
-# Inspect or query the database without calling OpenAI
+# Inspect or query the database without calling a model
 .venv/bin/python airline.py --schema
 .venv/bin/python airline.py --sql 'SELECT count(*) FROM bookings.flights'
 ```
@@ -77,7 +87,19 @@ dataset browsing, recent questions, and feedback. Each question is independent.
 The standard approach uses schema and question; the example-guided approach adds
 two demonstration queries.
 
-Schema metadata and your question are sent to OpenAI. Written answers also send
+Written answer summaries are **off by default** in the browser, API, and CLI.
+Enable **Include a written answer** under answer settings, send `"summarize": true`
+to `/api/ask`, or pass `--summary` on the CLI to make the extra model call. SQL,
+results, and CSV downloads work with summaries off; only the question and schema
+are sent to the model. `--no-summary` remains supported.
+
+Change `GROQ_MODEL` or `OPENAI_MODEL` for the selected provider locally or in
+Vercel's production environment (then redeploy). GPT-OSS and OpenAI reasoning
+models use low effort; `gpt-4o-mini` omits the unsupported reasoning setting.
+API credits and token/request limits apply independently of the app's own limits.
+Each summarized answer uses two model calls; a result-only answer uses one.
+
+Schema metadata and your question are sent to the configured provider. Written answers also send
 the returned rows. Queries are validated SELECT statements over `bookings`, with
 read-only transactions, a 15-second query timeout, and at most 100 displayed rows.
 Inspect important answers: successful execution does not guarantee correct SQL.
@@ -120,6 +142,7 @@ uv run ruff check --select I,F401 .
 - Manage the local server with `bash scripts/db.sh status`, `psql`, or `stop`.
 
 Source layout: `airline.py` contains SQL generation and execution, `web.py` the
-Flask interface, `storage.py` persistence, `config.py` shared settings, and
+Flask interface, `storage.py` persistence, `config.py` shared settings, `llm.py`
+provider configuration, and
 `evaluate.py` the comparison runner. Provisioning and export helpers live in
 `scripts/`. Database dumps, credentials, caches, and reports are ignored by Git.

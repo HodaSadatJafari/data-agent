@@ -11,7 +11,29 @@ from dotenv import load_dotenv
 
 ROOT = Path(__file__).resolve().parent
 DEFAULT_MODEL = "gpt-6-luna"
+DEFAULT_GROQ_MODEL = "openai/gpt-oss-120b"
 DEFAULT_RETENTION_DAYS = 7
+
+
+def llm_provider():
+    provider = os.getenv("LLM_PROVIDER", "openai").strip().lower()
+    if provider not in ("openai", "groq"):
+        raise ValueError("LLM_PROVIDER must be openai or groq.")
+    return provider
+
+
+def llm_model():
+    if llm_provider() == "groq":
+        return os.getenv("GROQ_MODEL") or DEFAULT_GROQ_MODEL
+    return os.getenv("OPENAI_MODEL") or DEFAULT_MODEL
+
+
+def llm_key_name():
+    return "GROQ_API_KEY" if llm_provider() == "groq" else "OPENAI_API_KEY"
+
+
+def llm_label():
+    return "Groq" if llm_provider() == "groq" else "OpenAI"
 
 
 def retention_days():

@@ -3,7 +3,6 @@
 import argparse
 import hashlib
 import json
-import os
 import sys
 import time
 from collections import deque
@@ -13,10 +12,9 @@ from pathlib import Path
 
 import psycopg
 import sqlglot
-from openai import OpenAI, OpenAIError
+from openai import OpenAIError
 
 from airline import (
-    DEFAULT_MODEL,
     ROOT,
     SQL_INSTRUCTIONS,
     connect,
@@ -24,7 +22,8 @@ from airline import (
     generate_plan,
     inspect_database,
 )
-from config import load_local_environment
+from config import llm_model, llm_provider, load_local_environment
+from llm import create_client, response_options
 
 ROW_LIMIT = 1000
 ERRORS = (ValueError, psycopg.Error, OpenAIError, sqlglot.errors.SqlglotError)
@@ -253,7 +252,7 @@ def main():
     parser.add_argument(
         "--approach", choices=["baseline", "few-shot"], default="baseline"
     )
-    parser.add_argument("--model", default=os.getenv("OPENAI_MODEL", DEFAULT_MODEL))
+    parser.add_argument("--model", default=llm_model())
     parser.add_argument("--output", type=Path)
     parser.add_argument(
         "--resume",
@@ -315,11 +314,7 @@ def main():
                 }
                 approach = args.predictions.stem
             elif not args.reference_only:
-                if not os.getenv("OPENAI_API_KEY"):
-                    raise ValueError(
-                        "Set OPENAI_API_KEY in .env or use --reference-only / --predictions."
-                    )
-                client = OpenAI(timeout=60, max_retries=2)
+                client = create_client(max_retries=2)
 
                 def candidate(case_id, question):
                     plan, response = generate_plan(
@@ -338,7 +333,10 @@ def main():
                 args.model if not args.reference_only and not args.predictions else None
             )
             generation = {
-                "reasoning_effort": "low",
+                "provider": llm_provider() if model else None,
+                "reasoning_effort": (response_options(client, model) if model else {})
+                .get("reasoning", {})
+                .get("effort"),
                 "max_output_tokens": 2048,
                 "instructions_sha256": digest(SQL_INSTRUCTIONS),
                 "examples_sha256": digest(examples) if examples else None,

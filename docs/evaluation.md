@@ -15,7 +15,7 @@ must match the requested order. Numeric values allow an absolute tolerance of 0.
 Any result exceeding 1,000 rows fails instead of passing on a matching prefix.
 
 ```bash
-# Validate all reference queries first; no OpenAI requests:
+# Validate all reference queries first; no model requests:
 .venv/bin/python evaluate.py --reference-only --output reports/reference-check.json
 
 # Compare prompting approaches: eight model calls per run, with no answer-summary calls.
@@ -33,6 +33,12 @@ separate training examples in `evals/examples.json`. Reference SQL and expected 
 are never passed to the generator. Token usage and candidate generation/execution
 time are recorded per case. Transient API failures get up to two SDK retries, then
 are reported separately as generation errors; they are not evidence of incorrect SQL.
+
+The runner uses `LLM_PROVIDER` and its matching key/model variables from `.env`,
+just like the app. For Groq, use `LLM_PROVIDER=groq`, `GROQ_API_KEY`, and
+`GROQ_MODEL=openai/gpt-oss-120b`. `--model` overrides the selected provider's model.
+Reports record the provider so resumed runs cannot silently switch providers.
+Evaluation does not request answer summaries.
 
 Reports save the question, reference and generated SQL, expected and actual rows,
 case outcomes, model settings, and schema/suite/reference fingerprints. Comparison

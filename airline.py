@@ -8,12 +8,13 @@ import time
 
 import psycopg
 import sqlglot
-from openai import OpenAI, OpenAIError
+from openai import OpenAIError
 from psycopg.conninfo import conninfo_to_dict
 from pydantic import BaseModel
 from sqlglot import exp
 
-from config import DEFAULT_MODEL, ROOT, load_local_environment
+from config import ROOT, llm_model, load_local_environment
+from llm import create_client, response_options
 
 # Restrict generated SQL to common analytical functions. This is intentionally a
 # small baseline; expand this list explicitly as new analytical needs arise.
@@ -211,9 +212,8 @@ def generate_plan(client, model, question, schema, examples=None):
         instructions=SQL_INSTRUCTIONS,
         input=json.dumps(payload),
         text_format=QueryPlan,
-        reasoning={"effort": "low"},
+        **response_options(client, model),
         max_output_tokens=2048,
-        store=False,
     )
     plan = response.output_parsed
     if plan is None:
@@ -237,9 +237,8 @@ def summarize_result(client, model, question, query, result, explanation):
             },
             default=str,
         ),
-        reasoning={"effort": "low"},
+        **response_options(client, model),
         max_output_tokens=1024,
-        store=False,
     )
 
 
@@ -277,19 +276,27 @@ def main():
     parser.add_argument(
         "question", nargs="?", help="Ask a single question; omit for interactive mode"
     )
-    parser.add_argument("--model", default=os.getenv("OPENAI_MODEL", DEFAULT_MODEL))
-    parser.add_argument(
-        "--no-summary", action="store_true", help="Use only one model call per question"
+    parser.add_argument("--model", default=llm_model())
+    summary = parser.add_mutually_exclusive_group()
+    summary.add_argument(
+        "--summary",
+        dest="summarize",
+        action="store_true",
+        help="Use an additional model call for a written answer",
     )
+    summary.add_argument("--no-summary", dest="summarize", action="store_false")
+    parser.set_defaults(summarize=False)
     parser.add_argument("--max-rows", type=int, default=100)
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument(
-        "--check-db", action="store_true", help="Check database without calling OpenAI"
+        "--check-db", action="store_true", help="Check database without calling a model"
     )
     modes.add_argument(
-        "--schema", action="store_true", help="Print live schema without calling OpenAI"
+        "--schema",
+        action="store_true",
+        help="Print live schema without calling a model",
     )
-    modes.add_argument("--sql", help="Run a SELECT directly without calling OpenAI")
+    modes.add_argument("--sql", help="Run a SELECT directly without calling a model")
     args = parser.parse_args()
     if not 1 <= args.max_rows <= 100:
         parser.error("--max-rows must be between 1 and 100")
@@ -319,9 +326,7 @@ def main():
                 print(query)
                 print(json.dumps(result, default=str, ensure_ascii=False, indent=2))
                 return 0
-            if not os.getenv("OPENAI_API_KEY"):
-                raise ValueError("Set OPENAI_API_KEY in .env (see .env.example).")
-            client = OpenAI(timeout=60, max_retries=0)
+            client = create_client()
             if args.question:
                 ask(
                     client,
@@ -330,7 +335,7 @@ def main():
                     schema,
                     conn,
                     args.max_rows,
-                    not args.no_summary,
+                    args.summarize,
                 )
             else:
                 print(f"Airline questions | {args.model} | type exit to stop")
@@ -351,7 +356,7 @@ def main():
                             schema,
                             conn,
                             args.max_rows,
-                            not args.no_summary,
+                            args.summarize,
                         )
                     except (
                         OpenAIError,
