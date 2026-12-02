@@ -1,7 +1,20 @@
+# Credentials and local environment overrides
+.env
+.env.*
+!.env.example
+
+# Databases, generated data, and test output
 data/*
 !data/.gitkeep
 .local/
-.env
-__pycache__/
-.venv/
 reports/
+
+# Python and development tools
+__pycache__/
+*.py[cod]
+.venv/
+node_modules/
+
+# Vercel and generated CDN assets
+.vercel/
+public/static/

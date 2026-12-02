@@ -1,16 +1,24 @@
 import contextlib
 import io
 import os
-from types import SimpleNamespace
 import unittest
+from types import SimpleNamespace
 from unittest.mock import MagicMock, Mock
 
 import psycopg
 
-from airline import QueryPlan, ask, connect, execute_query, inspect_database, validate_sql
+from airline import (
+    QueryPlan,
+    ask,
+    connect,
+    execute_query,
+    inspect_database,
+    validate_sql,
+)
 
-
-OBJECTS = {name: {} for name in ("bookings", "tickets", "flights", "airports", "timetable")}
+OBJECTS = {
+    name: {} for name in ("bookings", "tickets", "flights", "airports", "timetable")
+}
 
 
 class SQLValidationTests(unittest.TestCase):
@@ -59,22 +67,37 @@ class SQLValidationTests(unittest.TestCase):
         usage = SimpleNamespace(input_tokens=500, output_tokens=50)
         client = Mock()
         client.responses.parse.return_value = SimpleNamespace(
-            output_parsed=QueryPlan(sql="SELECT count(*) FROM bookings.flights", explanation="Count all flights."),
+            output_parsed=QueryPlan(
+                sql="SELECT count(*) FROM bookings.flights",
+                explanation="Count all flights.",
+            ),
             usage=usage,
         )
         client.responses.create.return_value = SimpleNamespace(
-            status="completed", output_text="There are 21,758 flights.", usage=usage,
+            status="completed",
+            output_text="There are 21,758 flights.",
+            usage=usage,
         )
         schema = {"objects": OBJECTS, "version": "test"}
-        with contextlib.redirect_stdout(io.StringIO()) as output, contextlib.redirect_stderr(io.StringIO()):
+        with (
+            contextlib.redirect_stdout(io.StringIO()) as output,
+            contextlib.redirect_stderr(io.StringIO()),
+        ):
             ask(client, "gpt-6-luna", "How many flights?", schema, conn, 100, True)
         self.assertIn("21,758", output.getvalue())
-        self.assertIn('"rows": [[21758]]', client.responses.create.call_args.kwargs["input"])
+        self.assertIn(
+            '"rows": [[21758]]', client.responses.create.call_args.kwargs["input"]
+        )
         self.assertFalse(client.responses.parse.call_args.kwargs["store"])
-        self.assertIn('"version": "test"', client.responses.parse.call_args.kwargs["input"])
+        self.assertIn(
+            '"version": "test"', client.responses.parse.call_args.kwargs["input"]
+        )
 
 
-@unittest.skipUnless(os.getenv("AIRLINE_TEST_DB") == "1", "Set AIRLINE_TEST_DB=1 for local database checks")
+@unittest.skipUnless(
+    os.getenv("AIRLINE_TEST_DB") == "1",
+    "Set AIRLINE_TEST_DB=1 for local database checks",
+)
 class DatabaseTests(unittest.TestCase):
     def setUp(self):
         self.conn = connect()
@@ -83,15 +106,26 @@ class DatabaseTests(unittest.TestCase):
 
     def test_schema_and_known_count(self):
         self.assertEqual(len(self.schema["objects"]), 12)
-        _, result = execute_query(self.conn, "SELECT count(*) FROM bookings.flights", self.schema["objects"])
+        _, result = execute_query(
+            self.conn, "SELECT count(*) FROM bookings.flights", self.schema["objects"]
+        )
         self.assertEqual(result["rows"], [(21758,)])
         self.assertFalse(result["truncated"])
 
     def test_row_cap_does_not_change_aggregate(self):
-        _, result = execute_query(self.conn, "SELECT count(*) FROM bookings.bookings", self.schema["objects"], 1)
+        _, result = execute_query(
+            self.conn,
+            "SELECT count(*) FROM bookings.bookings",
+            self.schema["objects"],
+            1,
+        )
         self.assertEqual(result["rows"], [(1292893,)])
-        _, result = execute_query(self.conn, "SELECT airport_code FROM bookings.airports ORDER BY airport_code",
-                                  self.schema["objects"], 2)
+        _, result = execute_query(
+            self.conn,
+            "SELECT airport_code FROM bookings.airports ORDER BY airport_code",
+            self.schema["objects"],
+            2,
+        )
         self.assertEqual(len(result["rows"]), 2)
         self.assertTrue(result["truncated"])
 

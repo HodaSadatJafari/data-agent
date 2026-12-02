@@ -1,0 +1,12 @@
+.env
+.env.*
+.local
+.venv
+.git
+data
+reports
+tests
+node_modules
+__pycache__
+**/__pycache__
+*.pyc

@@ -1,242 +1,121 @@
-# Airline text-to-SQL experiments
+# Airline Atlas
 
-Uses the smallest current [Postgres Professional airline demo](https://postgrespro.com/community/demodb):
-`demo-20250901-3m.sql`, version 2025-09-01, covering three months.
-The upstream data is distributed under the MIT license; its license is included in the SQL dump.
+Ask questions about airline data, inspect generated PostgreSQL queries, and compare
+text-to-SQL approaches against reference results.
 
-Verified local import: 9 base tables and 3 views, 1,292,893 bookings,
-2,973,937 tickets, and 21,758 flights; database size approximately 1,374 MB.
-The dataset reference time is `2025-12-01 00:00:00 UTC`.
+**[Try the public demo](https://data-agent-mocha.vercel.app)**
 
-## Browser interface for user testing
+The public Neon sample contains 20,000 bookings and all 21,758 flights. The full
+local database has 1,292,893 bookings and 2,973,937 tickets. These are separate
+datasets; booking and ticket totals differ. The source is the MIT-licensed
+[Postgres Professional airline demo](https://postgrespro.com/community/demodb),
+version `PostgresPro 2025-09-01 (91 days)`.
 
-Start the app from this directory, using the existing `.env` configuration:
+## Local setup
 
-```bash
-.venv/bin/python web.py
-```
-
-Open **http://127.0.0.1:8000** in your browser. To use another port:
-
-```bash
-.venv/bin/python web.py --port 8001
-```
-
-The interface offers example questions, a written answer, a paginated results table,
-CSV download, expandable SQL details, a table/column browser, and recent questions.
-Answer settings let testers choose **Standard** (the schema-only baseline) or
-**Guided by examples**, set a 25/50/100-row limit, and turn the written summary off.
-Selecting an example fills the question; **Ask data** submits it. Each question is
-independent. Recent questions are stored in the browser tab's session storage and
-can be reopened without another model call.
-
-Testers can choose **Helpful** or **Something's off**, add an optional note, and send
-feedback. Runs are saved in `.local/web-runs/<run-id>.json`; feedback is appended to
-`.local/feedback.jsonl` and linked to its run ID. These files are ignored by Git.
-Clearing browser history removes the tab's recent list, not the saved run records.
-This gives you real user cases to review and add to the evaluation dataset later.
-
-The web app uses the existing read-only account, SQL validation, timeout, and row
-limits. API keys stay on the Python server and are never sent to the browser. The
-server binds to `127.0.0.1` for local testing; it is not deployed or shared publicly.
-Stop it with **Ctrl+C**. Install dependencies with the existing requirements file
-if starting in a fresh environment.
-
-## Ask questions with OpenAI
-
-The first implementation is `airline.py`: a schema-only text-to-SQL baseline.
-It reads the live tables, columns, descriptions, and keys, asks OpenAI for a
-structured SQL plan, validates and executes the SELECT, and explains the returned
-rows in a second model call. It displays the SQL, results, input/output token usage,
-and elapsed time. Each question is independent.
-
-Default model: [`gpt-6-luna`](https://developers.openai.com/api/docs/models/gpt-6-luna).
-On December 1, 2026 its published standard price is $0.10 per million input tokens
-and $0.50 per million output tokens. Actual charges depend on usage and processing
-options; check the linked model page for current pricing. Override the model with
-`OPENAI_MODEL` or `--model` to compare models on the same questions.
-
-Dependencies are already installed in this project's `.venv`. To recreate it:
+Requires Python 3.12 and PostgreSQL 18. The database helper defaults to binaries in
+`/usr/lib/postgresql/18/bin`; set `PG_BIN` to use another installation.
 
 ```bash
 python3 -m venv .venv
 .venv/bin/python -m pip install -r requirements.txt
-```
-
-From the project directory, create your local configuration:
-
-```bash
 cp .env.example .env
 ```
 
-Edit `.env` and set `OPENAI_API_KEY` to a key from the
-[OpenAI API dashboard](https://platform.openai.com/api-keys). Keep the key local;
-`.env` is ignored by Git. The database defaults already target port 55432 and the
-project's Unix socket. Existing environment variables take precedence over `.env`.
+Add `OPENAI_API_KEY` to `.env`. The default model is `gpt-6-luna`; override
+`OPENAI_MODEL` to use another model. Existing process environment variables take
+precedence over `.env`.
 
-```bash
-# These modes do not need an API key or make OpenAI requests:
-.venv/bin/python airline.py --check-db
-.venv/bin/python airline.py --schema
-.venv/bin/python airline.py --sql 'SELECT count(*) FROM bookings.flights'
-
-# One question, with SQL, rows, and a natural-language answer:
-.venv/bin/python airline.py 'How many flights are there?'
-.venv/bin/python airline.py 'Which five countries have the most airports?'
-.venv/bin/python airline.py 'What was the total booking amount by month?'
-
-# Interactive questions:
-.venv/bin/python airline.py
-
-# Cheapest mode: skip the answer-summary call and show SQL plus results:
-.venv/bin/python airline.py --no-summary 'How many bookings are there?'
-```
-
-The app sends schema metadata and your question to OpenAI. With summaries enabled,
-it also sends the returned rows; it does not upload the database dump. Queries are
-restricted to one SELECT over the bookings schema and an allowlist of analytical
-functions. Execution uses a read-only transaction, a 15-second database timeout,
-and an outer limit of at most 100 displayed rows. This limit does not change the
-input rows of an aggregate. Output indicates when the result was truncated.
-Summaries are skipped if their result context exceeds 24,000 characters.
-
-This baseline has no automatic SQL repair, retrieval, conversational memory, or
-semantic correctness guarantee. Inspect generated queries and compare their results
-against manually checked SQL when evaluating quality. New analytical functions may
-need to be explicitly added to `SAFE_FUNCTIONS`.
-
-### Validation
-
-```bash
-.venv/bin/python -m unittest discover -s tests -v
-AIRLINE_TEST_DB=1 .venv/bin/python -m unittest discover -s tests -v
-```
-
-The second command also checks the actual database, known counts, result truncation,
-and database-level rejection of writes (using a zero-row operation in a rolled-back
-transaction). The automated tests include a mocked model path; live model evaluation
-is described below and requires an API key.
-
-## Compare SQL correctness
-
-[`evals/cases.json`](evals/cases.json) contains eight fixed questions with reference SQL:
-counts, cancellation filtering, grouping, UTC monthly amounts, temporal joins,
-signed departure delays, avoiding duplicate booking totals, and relative-date boundaries.
-The questions specify output columns and business assumptions to make scoring objective.
-
-`evaluate.py` compares actual query results, rather than SQL spelling, without an LLM
-judge. Column aliases are ignored; column positions matter. Unordered cases compare
-rows as multisets, preserving duplicates and NULLs. Ranked or chronological answers
-must match the requested order. Numeric values allow an absolute tolerance of 0.000001.
-Any result exceeding 1,000 rows fails instead of passing on a matching prefix.
-
-```bash
-# Validate all reference queries first; no OpenAI requests:
-.venv/bin/python evaluate.py --reference-only --output reports/reference-check.json
-
-# Compare prompting approaches: eight model calls per run, with no answer-summary calls.
-.venv/bin/python evaluate.py --approach baseline --output reports/baseline-v2.json
-.venv/bin/python evaluate.py --approach few-shot --output reports/few-shot-v2.json
-.venv/bin/python evaluate.py --compare reports/baseline-v2.json reports/few-shot-v2.json
-
-# If requests failed before producing SQL, reuse scored cases and retry those requests:
-.venv/bin/python evaluate.py --approach baseline --resume --output reports/baseline-v2.json
-```
-
-Both built-in approaches use the same schema, model, instructions, reasoning effort,
-and scoring. `baseline` uses schema and question; `few-shot` additionally uses the two
-separate training examples in `evals/examples.json`. Reference SQL and expected rows
-are never passed to the generator. Token usage and candidate generation/execution
-time are recorded per case. Transient API failures get up to two SDK retries, then
-are reported separately as generation errors; they are not evidence of incorrect SQL.
-
-Reports save the question, reference and generated SQL, expected and actual rows,
-case outcomes, model settings, and schema/suite/reference fingerprints. Comparison
-refuses reports with different test cases, reference results, database metadata,
-or grading settings. Existing report files are preserved unless `--resume` is used.
-Keep the sample database unchanged while running experiments. This is a small
-execution benchmark on one database snapshot, not proof of SQL equivalence on all data.
-
-To score a different agent or retrieval approach, save a JSON object mapping **all
-eight case IDs** to its generated SQL, for example:
-
-```json
-{
-  "flight_count": "SELECT count(flight_id) AS n FROM bookings.flights",
-  "cancelled_flight_count": "SELECT count(*) FROM bookings.flights WHERE status = 'Cancelled'"
-}
-```
-
-The shortened example shows the format; omitted case IDs are scored as `no_query`.
-Then run:
-
-```bash
-.venv/bin/python evaluate.py --predictions my-approach.json --output reports/my-approach.json
-.venv/bin/python evaluate.py --compare reports/baseline-v2.json reports/my-approach.json
-```
-
-To compare models, change `--model` while keeping the suite and approach fixed.
-Use fresh output filenames for repeated runs; model outputs can vary.
-Reports are local artifacts excluded from Git.
-
-## Local database
-
-Requires PostgreSQL 18 binaries at `/usr/lib/postgresql/18/bin` (already installed on this machine).
-Override `PG_BIN` if needed. Put the extracted dump in `data/`.
+Put the extracted `demo-20250901-3m.sql` in `data/`, then initialize the database:
 
 ```bash
 bash scripts/db.sh start
 bash scripts/db.sh load
-bash scripts/db.sh psql -f sql/explore.sql
+.venv/bin/python airline.py --check-db
 ```
 
-The cluster lives in `.local/postgres` and uses a private Unix socket in `.local/run`,
-port identifier `55432`, with no TCP listener. Local socket connections use trust
-authentication; the socket directory is restricted to the current OS user. This setup
-is for local development. The cluster owner can connect as `postgres` for administration.
+`load` refuses to overwrite an existing `demo` database. The server uses a private
+Unix socket at `.local/run`, port identifier `55432`, with TCP disabled. The local
+socket uses trust authentication inside a directory restricted to your OS user.
+The app connects as the read-only `airline_reader` role.
 
-The import refuses to run if database `demo` already exists. The original dump's
-`DROP DATABASE demo` statement is skipped. If an import fails, inspect `.local/import.log`;
-an incomplete database may remain and needs inspection before retrying.
+## Environment files
 
-## Connect your program
+| File | Purpose |
+| --- | --- |
+| `.env.example` | Committed template containing no credentials |
+| `.env` | Local app settings: API key and local PostgreSQL connection |
+| `.env.local` | Optional Neon/Vercel credentials, loaded only when explicitly provisioning |
+| Vercel project environment | Production configuration and secrets |
 
-Use the read-only `airline_reader` account:
+You do **not** need `.env.development.local` as well as `.env.local`. The duplicate
+development file was archived under ignored `.local/env-backups/`. A separate
+`.env.deployment.local` is also unnecessary.
 
-```python
-# With psycopg installed in your application's environment:
-from pathlib import Path
-import psycopg
+Normal app commands load only `.env`, so adding cloud provisioning credentials to
+`.env.local` does not silently switch local development to Neon. Provisioning reads
+that file explicitly with `--from-env-file .env.local`. Keep real environment files
+out of Git; Vercel uploads exclude them too.
 
-with psycopg.connect(
-    host=str(Path('.local/run').resolve()),
-    port=55432,
-    dbname='demo',
-    user='airline_reader',
-) as conn:
-    rows = conn.execute('SELECT count(*) FROM bookings.flights').fetchall()
-    print(rows)
-```
-
-Run the example from the project directory. The reader has SELECT access to the
-`bookings` schema, defaults to read-only transactions, and has a 15-second statement
-timeout. Enforce result-size limits in the future application's query execution tool.
+## Use the app
 
 ```bash
-bash scripts/db.sh psql                         # Interactive SQL
-bash scripts/db.sh psql -c 'SELECT bookings.version();'
-bash scripts/db.sh status
-bash scripts/db.sh stop
+# Browser interface: http://127.0.0.1:8000
+.venv/bin/python web.py
+
+# Command-line questions
+.venv/bin/python airline.py 'How many flights are there?'
+.venv/bin/python airline.py --no-summary 'How many bookings are there?'
+
+# Inspect or query the database without calling OpenAI
+.venv/bin/python airline.py --schema
+.venv/bin/python airline.py --sql 'SELECT count(*) FROM bookings.flights'
 ```
 
-## Text-to-SQL context
+The browser supports example questions, results, CSV downloads, expandable SQL,
+dataset browsing, recent questions, and feedback. Each question is independent.
+The standard approach uses schema and question; the example-guided approach adds
+two demonstration queries.
 
-Inspect the actual schema before generating queries: this version has `segments`,
-`routes`, and `timetable`, and differs from the older 2017 airline dataset.
-Use the English `airports` and `airplanes` views for translated names.
-Prefer `timetable` when combining flights with routes: route validity periods
-matter, so joining on the route number alone can duplicate rows.
-Use `bookings.now()` for the dataset's reference time rather than the machine's
-current date when asking relative-date questions.
+Schema metadata and your question are sent to OpenAI. Written answers also send
+the returned rows. Queries are validated SELECT statements over `bookings`, with
+read-only transactions, a 15-second query timeout, and at most 100 displayed rows.
+Inspect important answers: successful execution does not guarantee correct SQL.
 
-The downloaded data, PostgreSQL cluster, and logs are excluded from Git.
+Local runs and feedback live in `.local/web-runs/` and `.local/feedback.jsonl`.
+The hosted version stores them in PostgreSQL and applies shared request limits.
+
+## Evaluate and develop
+
+See [evaluation instructions](docs/evaluation.md) for the eight reference cases,
+model/approach comparisons, offline predictions, and resumable reports.
+See [deployment instructions](docs/deployment.md) for Neon provisioning and Vercel.
+
+```bash
+.venv/bin/python -m unittest discover -s tests -v
+
+# Also exercise the full local database and the isolated public-sample test DB
+AIRLINE_TEST_DB=1 AIRLINE_TEST_CLOUD=1 .venv/bin/python -m unittest discover -s tests -v
+```
+
+`pyproject.toml` and `uv.lock` define the Python environment, including Ruff in the
+development group. With a current `uv`, use `uv sync --frozen` to install it.
+`requirements.txt` provides the equivalent runtime dependencies for pip users.
+
+```bash
+uv run ruff format .
+uv run ruff check --select I,F401 .
+```
+
+## Database notes
+
+- Use `timetable` to join flights with routes; route validity periods matter.
+- Use the English `airports` and `airplanes` views for translated names.
+- Relative-date questions use `bookings.now()`, whose reference time is
+  `2025-12-01 00:00:00 UTC`.
+- Manage the local server with `bash scripts/db.sh status`, `psql`, or `stop`.
+
+Source layout: `airline.py` contains SQL generation and execution, `web.py` the
+Flask interface, `storage.py` persistence, `config.py` shared settings, and
+`evaluate.py` the comparison runner. Provisioning and export helpers live in
+`scripts/`. Database dumps, credentials, caches, and reports are ignored by Git.
