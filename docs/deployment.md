@@ -66,9 +66,31 @@ The helper preserves the integration-managed `DATABASE_URL` and creates the sepa
 On Vercel, runs, CSV downloads, feedback, and request budgets use PostgreSQL rather
 than instance-local files or locks. The source-IP headers are trusted only on Vercel.
 Budget reservations are atomic across instances and occur before model calls.
-These are request limits, not a monetary spending cap. Expired answers stop being
-retrievable after seven days; old runs and their feedback are deleted when a new
-run is saved. The app allows only the configured Vercel hostnames (plus optional
+These are request limits, not a monetary spending cap. Set `DATA_RETENTION_DAYS=7`
+in `.env` for local use and in Vercel's environment settings for hosted use.
+The default is 7; the value must be a positive integer. The page displays this value.
+Expired answers stop being retrievable after that period. Old runs, their feedback,
+and failed requests are deleted when a run or failed request is saved; cleanup is
+opportunistic, so idle deployments do not delete records on a schedule.
+
+Failed API responses (including validation and rate-limit rejections) are stored
+separately in `demo_app.failed_requests`. Failed summaries are also recorded, linked
+to the successful run, while their query results remain available. Each record has
+the question/settings, HTTP status, processing stage, model, generated SQL when
+available, and a user-facing error message. Headers, credentials, and raw exception
+messages are not captured. If storage itself is unavailable, the original response
+is preserved and a failure ID is written to server logs; the database record cannot
+be guaranteed during that outage. Locally, failures use `.local/failed-requests/`.
+
+For an existing Neon deployment, apply the additive storage migration before
+deploying this version (do not rerun initial provisioning):
+
+```bash
+.venv/bin/python scripts/migrate_storage.py --from-env-file .env.local
+```
+
+Set `DATA_RETENTION_DAYS` in Vercel and redeploy for changes to take effect.
+The app allows only the configured Vercel hostnames (plus optional
 `APP_HOST` for a custom domain). The API key remains on the server.
 
 Deployment checks including the separate sample database:

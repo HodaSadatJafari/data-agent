@@ -14,8 +14,17 @@ from datetime import datetime, timezone
 
 import psycopg
 import sqlglot
-from flask import Flask, Response, jsonify, render_template, request
+from flask import (
+    Flask,
+    Response,
+    g,
+    has_request_context,
+    jsonify,
+    render_template,
+    request,
+)
 from openai import AuthenticationError, OpenAI, OpenAIError, RateLimitError
+from werkzeug.exceptions import HTTPException
 from werkzeug.middleware.proxy_fix import ProxyFix
 
 from airline import (
@@ -27,12 +36,17 @@ from airline import (
     inspect_database,
     summarize_result,
 )
-from config import load_local_environment
+from config import load_local_environment, retention_days
 from storage import DemoLimitReached, FileStore, PostgresStore
 
 
 def utc_now():
     return datetime.now(timezone.utc).isoformat()
+
+
+def request_stage(stage, **details):
+    if has_request_context():
+        g.failure_context.update(stage=stage, **details)
 
 
 def friendly_error(exc):
@@ -88,8 +102,10 @@ def answer_question(question, approach, max_rows, summarize):
             usage["input_tokens"] += response.usage.input_tokens
             usage["output_tokens"] += response.usage.output_tokens
 
+    request_stage("database")
     with connect() as conn:
         schema = inspect_database(conn)
+        request_stage("generate_sql")
         plan, response = generate_plan(client, model, question, schema, examples)
         add_usage(response)
         data = {
@@ -106,10 +122,12 @@ def answer_question(question, approach, max_rows, summarize):
             "status": "clarification",
         }
         if plan.sql.strip():
+            request_stage("execute_sql", sql=plan.sql)
             query, result = execute_query(conn, plan.sql, schema["objects"], max_rows)
             data.update(sql=query, result=result, status="answered")
             if summarize and len(json.dumps(result, default=str)) <= 24000:
                 try:
+                    request_stage("summarize", sql=query)
                     summary = summarize_result(
                         client, model, question, query, result, plan.explanation
                     )
@@ -121,6 +139,12 @@ def answer_question(question, approach, max_rows, summarize):
                     data["answer"] = summary.output_text
                 except (OpenAIError, ValueError) as exc:
                     data["warning"] = friendly_error(exc)[0]
+                    if has_request_context():
+                        g.summary_failure = {
+                            **g.failure_context,
+                            "error_type": type(exc).__name__,
+                            "error": data["warning"],
+                        }
                     data["answer"] = (
                         "The query completed. Review the results below; an answer summary is unavailable."
                     )
@@ -158,6 +182,7 @@ def create_app(config=None, answer_service=None, status_service=None, store=None
         MAX_CONTENT_LENGTH=16 * 1024,
         RUNS_DIR=ROOT / ".local/web-runs",
         FEEDBACK_FILE=ROOT / ".local/feedback.jsonl",
+        DATA_RETENTION_DAYS=retention_days(),
         TRUSTED_HOSTS=["localhost", "127.0.0.1", "[::1]"],
     )
     if config:
@@ -175,14 +200,21 @@ def create_app(config=None, answer_service=None, status_service=None, store=None
             int(os.getenv("DEMO_DAILY_LIMIT", "200")),
             int(os.getenv("DEMO_VISITOR_DAILY_LIMIT", "20")),
             int(os.getenv("DEMO_MINUTE_LIMIT", "3")),
+            retention_days=app.config["DATA_RETENTION_DAYS"],
         )
     serve_answer = answer_service or answer_question
     serve_status = status_service or database_status
     request_lock = threading.Lock()
-    run_store = store or FileStore(app.config["RUNS_DIR"], app.config["FEEDBACK_FILE"])
+    run_store = store or FileStore(
+        app.config["RUNS_DIR"],
+        app.config["FEEDBACK_FILE"],
+        retention_days=app.config["DATA_RETENTION_DAYS"],
+    )
 
     @app.before_request
     def check_origin():
+        g.request_started = time.monotonic()
+        g.failure_context = {"stage": "validation"}
         if request.method == "POST":
             if request.headers.get("Origin") not in (
                 None,
@@ -196,6 +228,52 @@ def create_app(config=None, answer_service=None, status_service=None, store=None
 
     @app.after_request
     def headers(response):
+        if request.path.startswith("/api/") and (
+            response.status_code >= 400 or getattr(g, "summary_failure", None)
+        ):
+            payload = {}
+            try:
+                body = request.get_json(silent=True) if request.is_json else None
+                if isinstance(body, dict):
+                    for key in (
+                        "question",
+                        "approach",
+                        "max_rows",
+                        "summarize",
+                        "run_id",
+                        "rating",
+                        "note",
+                    ):
+                        value = body.get(key)
+                        if isinstance(value, (str, int, bool)):
+                            payload[key] = (
+                                value[:2000] if isinstance(value, str) else value
+                            )
+            except HTTPException:
+                pass  # Oversized bodies must not be read again for logging.
+            result = response.get_json(silent=True) or {}
+            failure = {
+                "id": uuid.uuid4().hex,
+                "created_at": utc_now(),
+                "method": request.method,
+                "path": request.path[:500],
+                "http_status": response.status_code,
+                "input": payload,
+                "model": os.getenv("OPENAI_MODEL", DEFAULT_MODEL),
+                "elapsed_seconds": round(
+                    time.monotonic() - getattr(g, "request_started", time.monotonic()),
+                    2,
+                ),
+                "error": result.get("error", "The request could not be completed."),
+                **getattr(g, "failure_context", {}),
+            }
+            if response.status_code < 400:
+                failure.update(g.summary_failure, run_id=result.get("id"))
+            try:
+                run_store.save_failure(failure)
+            except Exception:
+                # A storage outage must not replace the original error response.
+                app.logger.error("Could not persist failed request %s", failure["id"])
         response.headers["Cache-Control"] = "no-store"
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Referrer-Policy"] = "same-origin"
@@ -213,7 +291,11 @@ def create_app(config=None, answer_service=None, status_service=None, store=None
 
     @app.get("/")
     def index():
-        return render_template("index.html", public_demo=hosted)
+        return render_template(
+            "index.html",
+            public_demo=hosted,
+            retention_days=app.config["DATA_RETENTION_DAYS"],
+        )
 
     @app.get("/api/status")
     def status():
@@ -225,6 +307,7 @@ def create_app(config=None, answer_service=None, status_service=None, store=None
                 api_configured=bool(os.getenv("OPENAI_API_KEY")),
             )
         except (psycopg.Error, ValueError) as exc:
+            request_stage("database_status", error_type=type(exc).__name__)
             message, code = friendly_error(exc)
             return jsonify(database="unavailable", error=message), code
 
@@ -253,6 +336,7 @@ def create_app(config=None, answer_service=None, status_service=None, store=None
                 error="Another question is being answered. Please try again when it finishes."
             ), 429
         try:
+            request_stage("request_budget")
             if store:
                 salt = os.getenv("APP_RATE_LIMIT_SALT")
                 if not salt:
@@ -270,13 +354,16 @@ def create_app(config=None, answer_service=None, status_service=None, store=None
                     salt.encode(), address.encode(), hashlib.sha256
                 ).hexdigest()
                 store.reserve_question(visitor)
+            request_stage("answer")
             data = serve_answer(question.strip(), approach, max_rows, summarize)
             data.update(id=uuid.uuid4().hex, created_at=utc_now())
             # Preserve decimals as text and timestamps as ISO strings in JSON.
             data = json.loads(json.dumps(data, default=str))
+            request_stage("save_run")
             run_store.save_run(data)
             return jsonify(data)
         except DemoLimitReached as exc:
+            g.failure_context["error_type"] = type(exc).__name__
             return jsonify(error=str(exc)), 429
         except (
             OpenAIError,
@@ -284,6 +371,7 @@ def create_app(config=None, answer_service=None, status_service=None, store=None
             ValueError,
             sqlglot.errors.SqlglotError,
         ) as exc:
+            g.failure_context["error_type"] = type(exc).__name__
             message, code = friendly_error(exc)
             return jsonify(error=message), code
         finally:
@@ -354,6 +442,17 @@ def create_app(config=None, answer_service=None, status_service=None, store=None
         return jsonify(
             error="The request is too large. Please shorten your question."
         ), 413
+
+    @app.errorhandler(500)
+    def unexpected_error(error):
+        original = getattr(error, "original_exception", None)
+        g.failure_context = {
+            **getattr(g, "failure_context", {}),
+            "error_type": type(original or error).__name__,
+        }
+        return jsonify(
+            error="The request could not be completed. Please try again shortly."
+        ), 500
 
     return app
 

@@ -84,6 +84,10 @@ Inspect important answers: successful execution does not guarantee correct SQL.
 
 Local runs and feedback live in `.local/web-runs/` and `.local/feedback.jsonl`.
 The hosted version stores them in PostgreSQL and applies shared request limits.
+Set `DATA_RETENTION_DAYS=7` in `.env` to configure retention. Failed requests are
+saved separately in `.local/failed-requests/` locally and in
+`demo_app.failed_requests` on Vercel. Existing deployments need the storage
+migration described in the deployment instructions.
 
 ## Evaluate and develop
 

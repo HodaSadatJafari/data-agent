@@ -18,7 +18,7 @@ from psycopg import sql
 from psycopg.conninfo import conninfo_to_dict, make_conninfo
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from config import DEFAULT_MODEL, ROOT, load_local_environment
+from config import DEFAULT_MODEL, ROOT, load_local_environment, retention_days
 from storage import BOOTSTRAP_SQL
 
 
@@ -165,6 +165,7 @@ def configure(admin_url, sample):
             DEMO_DAILY_LIMIT="200",
             DEMO_VISITOR_DAILY_LIMIT="20",
             DEMO_MINUTE_LIMIT="3",
+            DATA_RETENTION_DAYS=str(retention_days()),
         )
         for name, value in values.items():
             secret_names = {

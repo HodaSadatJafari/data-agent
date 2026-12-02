@@ -7,6 +7,7 @@ import psycopg
 
 from airline import ROOT, connect
 from scripts.configure_cloud import create_roles
+from scripts.migrate_storage import migrate
 from storage import BOOTSTRAP_SQL, DemoLimitReached, PostgresStore
 from tests.test_web import example_answer
 from web import create_app
@@ -84,6 +85,8 @@ class HostedAppTests(unittest.TestCase):
         self.assertEqual(response.status_code, 429)
         service.assert_not_called()
         store.save_run.assert_not_called()
+        store.save_failure.assert_called_once()
+        self.assertEqual(store.save_failure.call_args.args[0]["http_status"], 429)
 
     def test_hosted_feedback_and_csv_use_shared_store(self):
         store = Mock()
@@ -137,6 +140,57 @@ class CloudStoreDatabaseTests(unittest.TestCase):
                 1,
             )
 
+    def test_configurable_retention_expires_runs_feedback_and_failures(self):
+        store = PostgresStore(self.url, retention_days=2)
+        old_id, failure_id, recent_id = (uuid.uuid4().hex for _ in range(3))
+        store.save_run({"id": old_id})
+        store.save_run({"id": recent_id})
+        store.save_feedback({"run_id": old_id, "rating": "helpful", "note": "old"})
+        store.save_failure(
+            {"id": failure_id, "http_status": 422, "input": {"question": "Count?"}}
+        )
+        with psycopg.connect(self.url) as conn:
+            conn.execute(
+                "UPDATE demo_app.runs SET created_at=now()-interval '3 days' WHERE id=%s",
+                (old_id,),
+            )
+            conn.execute(
+                "UPDATE demo_app.runs SET created_at=now()-interval '1 day' WHERE id=%s",
+                (recent_id,),
+            )
+            conn.execute(
+                "UPDATE demo_app.failed_requests SET created_at=now()-interval '3 days' WHERE id=%s",
+                (failure_id,),
+            )
+        self.assertIsNone(store.get_run(old_id))
+        self.assertIsNotNone(PostgresStore(self.url, retention_days=4).get_run(old_id))
+        new_failure = {"id": uuid.uuid4().hex, "http_status": 503}
+        store.save_failure(new_failure)
+        with psycopg.connect(self.url) as conn:
+            self.assertIsNone(
+                conn.execute(
+                    "SELECT id FROM demo_app.runs WHERE id=%s", (old_id,)
+                ).fetchone()
+            )
+            self.assertIsNone(
+                conn.execute(
+                    "SELECT id FROM demo_app.feedback WHERE run_id=%s", (old_id,)
+                ).fetchone()
+            )
+            self.assertIsNone(
+                conn.execute(
+                    "SELECT id FROM demo_app.failed_requests WHERE id=%s", (failure_id,)
+                ).fetchone()
+            )
+            self.assertEqual(
+                conn.execute(
+                    "SELECT data FROM demo_app.failed_requests WHERE id=%s",
+                    (new_failure["id"],),
+                ).fetchone()[0],
+                new_failure,
+            )
+        self.assertIsNotNone(store.get_run(recent_id))
+
     def test_shared_minute_budget_and_atomic_rollback(self):
         first, second = (
             PostgresStore(self.url, minute_limit=1),
@@ -167,6 +221,11 @@ class CloudStoreDatabaseTests(unittest.TestCase):
     def test_runtime_roles_separate_airline_reads_from_app_writes(self):
         with psycopg.connect(self.url) as conn:
             credentials = create_roles(conn, self.url)
+            conn.execute(
+                "REVOKE ALL ON demo_app.failed_requests FROM airline_atlas_writer"
+            )
+            migrate(conn)
+            migrate(conn)  # Existing deployments can safely re-run the migration.
             self.assertEqual(set(credentials), {"DATABASE_URL", "APP_DATABASE_URL"})
             flights_oid = conn.execute(
                 "SELECT 'bookings.flights'::regclass::oid"
@@ -186,6 +245,10 @@ class CloudStoreDatabaseTests(unittest.TestCase):
                 ).fetchone()[0]
             )
             conn.execute("SET LOCAL ROLE airline_atlas_writer")
+            conn.execute(
+                "INSERT INTO demo_app.failed_requests (id, data) VALUES (%s, '{}'::jsonb)",
+                (uuid.uuid4().hex,),
+            )
             self.assertFalse(
                 conn.execute(
                     "SELECT has_table_privilege(current_user, %s::oid, 'SELECT,INSERT,UPDATE,DELETE')",
