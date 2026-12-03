@@ -5,6 +5,7 @@
 .git
 data
 reports
+output
 tests
 node_modules
 __pycache__

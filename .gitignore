@@ -8,6 +8,7 @@ data/*
 !data/.gitkeep
 .local/
 reports/
+output/
 
 # Python and development tools
 __pycache__/
