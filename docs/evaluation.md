@@ -39,6 +39,13 @@ just like the app. For Groq, use `LLM_PROVIDER=groq`, `GROQ_API_KEY`, and
 `GROQ_MODEL=openai/gpt-oss-120b`. `--model` overrides the selected provider's model.
 Reports record the provider so resumed runs cannot silently switch providers.
 Evaluation does not request answer summaries.
+Both approaches share the preflight clarification policy in `planning.py`.
+Incomplete airport rankings and analytics requests without named measures are
+clarified without a model request; these plans have `planning_source: policy`
+and no model response or token usage. Other questions use the model as before.
+Reports fingerprint the policy separately so resume cannot mix policy versions.
+The lexical policy covers specific incomplete request types; it is not a general
+proof that every ambiguous question will be detected.
 
 Reports save the question, reference and generated SQL, expected and actual rows,
 case outcomes, model settings, and schema/suite/reference fingerprints. Comparison

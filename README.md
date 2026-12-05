@@ -116,6 +116,9 @@ migration described in the deployment instructions.
 See [evaluation instructions](docs/evaluation.md) for the eight reference cases,
 three route regressions, 15 user-question cases (including failures and
 clarifications), model/approach comparisons, offline predictions, and resumable reports.
+Incomplete airport rankings and analytics requests without named metrics trigger
+a preflight clarification before SQL generation. Explicit metrics and counted
+entities continue through the model. Clarifications save zero model token usage.
 See [deployment instructions](docs/deployment.md) for Neon provisioning and Vercel.
 
 ```bash

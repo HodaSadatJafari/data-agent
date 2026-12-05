@@ -322,6 +322,38 @@ class WebTests(unittest.TestCase):
         self.assertEqual(failure["stage"], "summarize")
         self.assertEqual(failure["sql"], "SELECT 1")
 
+    def test_preflight_clarification_is_saved_without_sql_or_token_usage(self):
+        self.service.side_effect = answer_question
+        with (
+            patch("web.create_client") as client,
+            patch("web.connect", return_value=MagicMock()),
+            patch(
+                "web.inspect_database",
+                return_value={"objects": {}, "reference_time": "test"},
+            ),
+            patch("web.execute_query") as execute,
+            patch("web.summarize_result") as summarize,
+        ):
+            response = self.client.post(
+                "/api/ask",
+                json={
+                    "question": "which airports have most departing ?",
+                    "summarize": True,
+                },
+            )
+        self.assertEqual(response.status_code, 200)
+        data = response.json
+        self.assertEqual(data["status"], "clarification")
+        self.assertEqual(data["planning_source"], "policy")
+        self.assertEqual(data["usage"], {"input_tokens": 0, "output_tokens": 0})
+        self.assertIsNone(data["sql"])
+        self.assertIsNone(data["result"])
+        self.assertIn("flights", data["answer"])
+        self.assertTrue((self.directory / "runs" / f"{data['id']}.json").exists())
+        client.return_value.responses.parse.assert_not_called()
+        execute.assert_not_called()
+        summarize.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()

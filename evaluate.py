@@ -24,6 +24,7 @@ from airline import (
 )
 from config import llm_model, llm_provider, load_local_environment
 from llm import create_client, response_options
+from planning import POLICY_SHA256
 
 ROW_LIMIT = 1000
 ERRORS = (ValueError, psycopg.Error, OpenAIError, sqlglot.errors.SqlglotError)
@@ -249,7 +250,12 @@ def run_evaluation(conn, schema, suite, approach, candidate, previous=None):
                     item.update(
                         {
                             key: proposal[key]
-                            for key in ("sql", "explanation", "usage")
+                            for key in (
+                                "sql",
+                                "explanation",
+                                "usage",
+                                "planning_source",
+                            )
                             if key in proposal
                         }
                     )
@@ -410,8 +416,9 @@ def main():
                         "sql": plan.sql,
                         "explanation": plan.explanation,
                         "usage": response.usage.model_dump()
-                        if response.usage
+                        if response is not None and response.usage
                         else None,
+                        "planning_source": "policy" if response is None else "model",
                     }
 
                 approach = args.approach
@@ -425,6 +432,7 @@ def main():
                 .get("effort"),
                 "max_output_tokens": 2048,
                 "instructions_sha256": digest(SQL_INSTRUCTIONS),
+                "planning_policy_sha256": POLICY_SHA256,
                 "examples_sha256": digest(examples) if examples else None,
             }
             if previous and (

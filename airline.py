@@ -16,6 +16,7 @@ from sqlglot import exp
 from analytics import ROUTE_METRICS, expand_analytics, validate_analytics
 from config import ROOT, llm_model, load_local_environment
 from llm import create_client, response_options
+from planning import clarification_for_question
 
 # Restrict generated SQL to common analytical functions. This is intentionally a
 # small baseline; expand this list explicitly as new analytical needs arise.
@@ -35,6 +36,15 @@ Do not modify data, change settings, lock rows, or call side-effecting functions
 Prefer simple standard analytical SQL and no more than 100 detail rows.
 If the question is ambiguous or cannot be answered from the schema, return an empty
 sql string and explain the clarification needed in explanation. Do not invent data.
+Resolve a missing counted entity before generating SQL: a departure ranking may
+refer to flights or passengers, and a generic data count needs a table or entity.
+If a request only asks for analytics, insights, or statistics without specifying
+measures or granularity, ask which metrics and grouping the user wants instead
+of choosing an arbitrary summary. A date range alone does not specify analytics.
+If an entity is absent from the schema, explain that limitation; do not substitute
+a related entity. Aircraft models are not airline companies. Landings are flight
+arrival events, not destination revenue; preserve the requested metric in every
+language and state any flight-status assumptions.
 Use bookings.now() rather than CURRENT_DATE/NOW() for relative dates: it is the
 dataset reference clock. Use English airports and airplanes views for names.
 Use timetable to combine flights and route details; joining routes on route_no
@@ -210,6 +220,8 @@ def execute_query(conn, query, objects, max_rows=100):
 
 
 def usage_line(response):
+    if response is None:
+        return "No model request: clarification required."
     usage = response.usage
     if not usage:
         return ""
@@ -217,6 +229,9 @@ def usage_line(response):
 
 
 def generate_plan(client, model, question, schema, examples=None):
+    clarification = clarification_for_question(question)
+    if clarification:
+        return QueryPlan(sql="", explanation=clarification), None
     payload = {"schema": schema, "question": question}
     if examples:
         payload["examples"] = examples

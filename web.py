@@ -153,7 +153,7 @@ def answer_question(question, approach, max_rows, summarize):
     usage = {"input_tokens": 0, "output_tokens": 0}
 
     def add_usage(response):
-        if response.usage:
+        if response is not None and response.usage:
             usage["input_tokens"] += response.usage.input_tokens
             usage["output_tokens"] += response.usage.output_tokens
 
@@ -175,6 +175,7 @@ def answer_question(question, approach, max_rows, summarize):
             "answer": plan.explanation,
             "warning": None,
             "usage": usage,
+            "planning_source": "policy" if response is None else "model",
             "reference_time": schema["reference_time"],
             "status": "clarification",
         }
