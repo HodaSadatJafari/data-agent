@@ -13,6 +13,7 @@ from psycopg.conninfo import conninfo_to_dict
 from pydantic import BaseModel
 from sqlglot import exp
 
+from analytics import ROUTE_METRICS, expand_analytics, validate_analytics
 from config import ROOT, llm_model, load_local_environment
 from llm import create_client, response_options
 
@@ -40,6 +41,15 @@ Use timetable to combine flights and route details; joining routes on route_no
 alone is incorrect because routes have validity periods.
 Booking amount is bookings.total_amount. Avoid multiplying booking totals by
 joining them directly to multiple tickets or segments before aggregating.
+For route revenue, booking lead time, boarded counts, or revenue per boarded
+passenger, use bookings.route_metrics. It already resolves temporal routes and
+counts each segment once. Revenue means SUM(segments.price), including unboarded
+segments; never sum whole-booking totals for route revenue and never repair joins
+with SUM(DISTINCT total_amount). Boarded passengers means ticket/flight boardings,
+not distinct ticket numbers across flights. State these definitions in explanation.
+For top routes by revenue per boarded passenger use total_revenue /
+NULLIF(boarded_passengers, 0), apply the requested minimum boarded count before
+ranking, and break ties by route_no, departure_airport, arrival_airport.
 For cancellations and delays, state filters and assumptions in explanation;
 actual_departure IS NULL alone does not establish that a flight was cancelled.
 Do not label all scheduled flights as completed flights. Do not invent a currency.
@@ -118,6 +128,7 @@ def inspect_database(conn):
         )["columns"].append({"name": column, "type": dtype, "description": description})
     if not objects:
         raise ValueError("No airline tables found in schema bookings.")
+    objects["route_metrics"] = ROUTE_METRICS
     constraints = conn.execute("""
         SELECT c.relname, pg_get_constraintdef(k.oid)
         FROM pg_constraint k JOIN pg_class c ON c.oid=k.conrelid
@@ -175,8 +186,10 @@ def validate_sql(query, objects):
         if isinstance(func.parent, exp.Dot):
             if func.parent.this.name != "bookings" or name != "NOW":
                 raise ValueError("Only bookings.now() may be schema-qualified.")
-    # Execute the parsed and regenerated PostgreSQL SQL, never unparsed trailing text.
-    return tree.sql(dialect="postgres")
+    validate_analytics(tree)
+    # Expand only after validating model SQL. The trusted relation uses the same
+    # read-only base tables; the displayed SQL is exactly what will be executed.
+    return expand_analytics(tree).sql(dialect="postgres")
 
 
 def execute_query(conn, query, objects, max_rows=100):

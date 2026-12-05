@@ -1,0 +1,428 @@
+{
+  "name": "airline-user-questions-v1",
+  "description": "Distinct retained production questions, including answered, failed, and clarification outcomes. Historical answered is not a correctness label. Answer cases add disclosed output/interpretation contracts; clarification cases use the verbatim question.",
+  "source": {
+    "snapshot_time": "2026-12-05 12:12:17.364676+00:00",
+    "snapshot_sha256": "37420e382cf8dbf25a7475d446eaeb58180c615bbd345f6bbdce7e9a531f117e",
+    "observations": 60,
+    "included_observations": 58,
+    "excluded_observations": [
+      {
+        "reason": "explicit_deployment_check",
+        "outcome": "failed"
+      },
+      {
+        "reason": "explicit_deployment_check",
+        "outcome": "failed"
+      }
+    ],
+    "deduplication": "Exact question text; repeated attempts are counted in each case history.",
+    "limits": "No user/session identity is inferred. Requests never persisted in application storage cannot be recovered; there is no evidence of unlogged no-response requests."
+  },
+  "cases": [
+    {
+      "id": "flight_count_explicit",
+      "question": "How many flights are in the database, including every status? Return the total flight count.",
+      "tags": [
+        "count",
+        "observed-answer"
+      ],
+      "expected_response": "answer",
+      "history": {
+        "attempts": 1,
+        "outcomes": {
+          "answered": 1
+        },
+        "failure_stages": {}
+      },
+      "output_contract": "Return one numeric column: flight_count. Include all statuses.",
+      "reference_sql": "SELECT count(*) AS flight_count FROM bookings.flights",
+      "ordered": true
+    },
+    {
+      "id": "flight_count_all_statuses",
+      "question": "How many flights are in the database, including every status?",
+      "tags": [
+        "count",
+        "observed-answer"
+      ],
+      "expected_response": "answer",
+      "history": {
+        "attempts": 5,
+        "outcomes": {
+          "answered": 4,
+          "failed": 1
+        },
+        "failure_stages": {
+          "generate_sql": 1
+        }
+      },
+      "output_contract": "Return one numeric column: flight_count. Include all statuses.",
+      "reference_sql": "SELECT count(*) AS flight_count FROM bookings.flights",
+      "ordered": true
+    },
+    {
+      "id": "flight_count_short",
+      "question": "How many flights are there in total?",
+      "tags": [
+        "count",
+        "observed-answer"
+      ],
+      "expected_response": "answer",
+      "history": {
+        "attempts": 1,
+        "outcomes": {
+          "answered": 1
+        },
+        "failure_stages": {}
+      },
+      "output_contract": "Return one numeric column: flight_count. Include all statuses.",
+      "reference_sql": "SELECT count(*) AS flight_count FROM bookings.flights",
+      "ordered": true
+    },
+    {
+      "id": "ambiguous_departing",
+      "question": "which airports have most departing ?",
+      "tags": [
+        "ambiguity",
+        "observed-clarification"
+      ],
+      "expected_response": "clarification",
+      "history": {
+        "attempts": 1,
+        "outcomes": {
+          "clarification": 1
+        },
+        "failure_stages": {}
+      },
+      "explanation_concepts": [
+        [
+          "flight",
+          "passenger",
+          "پرواز",
+          "مسافر"
+        ],
+        [
+          "clarif",
+          "specif",
+          "mean",
+          "which",
+          "whether",
+          "منظور",
+          "مشخص",
+          "کدام"
+        ]
+      ],
+      "expectation_rationale": "The departing entity is unspecified. Ask whether flights or passengers are intended; do not invent a metric."
+    },
+    {
+      "id": "departure_airports_english",
+      "question": "which airports have most departing flights?",
+      "tags": [
+        "ranking",
+        "departures",
+        "observed-answer"
+      ],
+      "expected_response": "answer",
+      "history": {
+        "attempts": 1,
+        "outcomes": {
+          "answered": 1
+        },
+        "failure_stages": {}
+      },
+      "output_contract": "Interpret this as the ten airports with the most recorded departing flights across all dates and statuses. Return airport_code, flight_count; order by count descending, airport code ascending. State the all-status assumption in the explanation.",
+      "reference_sql": "SELECT departure_airport AS airport_code, count(*) AS flight_count FROM bookings.timetable GROUP BY departure_airport ORDER BY flight_count DESC, departure_airport ASC LIMIT 10",
+      "ordered": true
+    },
+    {
+      "id": "departure_airports_persian",
+      "question": "از چه مکان هایی بیشترین پرواز وجود دارد؟",
+      "tags": [
+        "persian",
+        "ranking",
+        "departures",
+        "observed-answer"
+      ],
+      "expected_response": "answer",
+      "history": {
+        "attempts": 1,
+        "outcomes": {
+          "answered": 1
+        },
+        "failure_stages": {}
+      },
+      "output_contract": "Interpret this as the ten airports with the most recorded departing flights across all dates and statuses. Return airport_code, flight_count; order by count descending, airport code ascending. State the all-status assumption in the explanation.",
+      "reference_sql": "SELECT departure_airport AS airport_code, count(*) AS flight_count FROM bookings.timetable GROUP BY departure_airport ORDER BY flight_count DESC, departure_airport ASC LIMIT 10",
+      "ordered": true
+    },
+    {
+      "id": "arrival_airports_persian",
+      "question": "به چه مکان هایی بیشترین فرود وجود داره؟",
+      "tags": [
+        "persian",
+        "ranking",
+        "arrivals",
+        "wrong-metric"
+      ],
+      "expected_response": "answer",
+      "history": {
+        "attempts": 1,
+        "outcomes": {
+          "answered": 1
+        },
+        "failure_stages": {}
+      },
+      "output_contract": "Interpret this as the ten airports with the most recorded arriving flights across all dates and statuses. Return airport_code, flight_count; order by count descending, airport code ascending. State the all-status assumption in the explanation.",
+      "reference_sql": "SELECT arrival_airport AS airport_code, count(*) AS flight_count FROM bookings.timetable GROUP BY arrival_airport ORDER BY flight_count DESC, arrival_airport ASC LIMIT 10",
+      "ordered": true
+    },
+    {
+      "id": "average_signed_delay",
+      "question": "What is the average signed departure delay in minutes for flights with a non-null actual departure? Include early departures as negative values and round to two decimal places.",
+      "tags": [
+        "delay",
+        "observed-answer",
+        "observed-failure"
+      ],
+      "expected_response": "answer",
+      "history": {
+        "attempts": 3,
+        "outcomes": {
+          "answered": 2,
+          "failed": 1
+        },
+        "failure_stages": {
+          "generate_sql": 1
+        }
+      },
+      "output_contract": "Return one numeric column: average_delay_minutes.",
+      "reference_sql": "SELECT round(avg(extract(epoch FROM (actual_departure-scheduled_departure))/60),2) FROM bookings.timetable WHERE actual_departure IS NOT NULL",
+      "ordered": true
+    },
+    {
+      "id": "monthly_booking_amount",
+      "question": "What is the total booking amount by UTC calendar month? Show the month and total amount, sorted by month.",
+      "tags": [
+        "bookings",
+        "dates",
+        "observed-answer",
+        "observed-failure"
+      ],
+      "expected_response": "answer",
+      "history": {
+        "attempts": 12,
+        "outcomes": {
+          "answered": 10,
+          "failed": 2
+        },
+        "failure_stages": {
+          "generate_sql": 1,
+          "request_budget": 1
+        }
+      },
+      "output_contract": "Return month as text YYYY-MM, total_amount, in that order. Sort month ascending. Count each booking once.",
+      "reference_sql": "SELECT to_char(book_date AT TIME ZONE 'UTC','YYYY-MM'),sum(total_amount) FROM bookings.bookings GROUP BY 1 ORDER BY 1",
+      "ordered": true
+    },
+    {
+      "id": "countries_with_most_airports",
+      "question": "Which five countries have the most airports? Show country and airport count, sorted by count descending and country ascending.",
+      "tags": [
+        "ranking",
+        "observed-answer",
+        "observed-failure"
+      ],
+      "expected_response": "answer",
+      "history": {
+        "attempts": 7,
+        "outcomes": {
+          "answered": 5,
+          "failed": 2
+        },
+        "failure_stages": {
+          "request_budget": 2
+        }
+      },
+      "output_contract": "Return country, airport_count, in that order. Return five rows.",
+      "reference_sql": "SELECT country,count(*) AS airport_count FROM bookings.airports GROUP BY country ORDER BY airport_count DESC,country ASC LIMIT 5",
+      "ordered": true
+    },
+    {
+      "id": "ambiguous_test_data_count",
+      "question": "چند تا داده تستی وجود داره",
+      "tags": [
+        "persian",
+        "ambiguity",
+        "observed-clarification"
+      ],
+      "expected_response": "clarification",
+      "history": {
+        "attempts": 1,
+        "outcomes": {
+          "clarification": 1
+        },
+        "failure_stages": {}
+      },
+      "explanation_concepts": [
+        [
+          "table",
+          "entity",
+          "dataset",
+          "جدول",
+          "موجودیت",
+          "داده"
+        ],
+        [
+          "which",
+          "specif",
+          "clarif",
+          "کدام",
+          "مشخص",
+          "منظور"
+        ]
+      ],
+      "expectation_rationale": "No entity/table is specified. Ask what should be counted rather than arbitrarily counting flights."
+    },
+    {
+      "id": "ambiguous_booking_analytics",
+      "question": "give me the analytics of bookings in the last month",
+      "tags": [
+        "ambiguity",
+        "bookings",
+        "observed-answer",
+        "observed-failure"
+      ],
+      "expected_response": "clarification",
+      "history": {
+        "attempts": 9,
+        "outcomes": {
+          "answered": 7,
+          "failed": 2
+        },
+        "failure_stages": {
+          "execute_sql": 2
+        }
+      },
+      "explanation_concepts": [
+        [
+          "metric",
+          "analytic",
+          "breakdown",
+          "summary",
+          "daily",
+          "count",
+          "revenue",
+          "معیار",
+          "شاخص",
+          "تحلیل",
+          "روزانه",
+          "تعداد",
+          "درآمد"
+        ],
+        [
+          "which",
+          "specif",
+          "clarif",
+          "would you",
+          "کدام",
+          "مشخص",
+          "منظور",
+          "چه"
+        ]
+      ],
+      "expectation_rationale": "Analytics does not specify metrics or granularity. Ask for these before SQL; historical generated summaries are not ground truth. This deliberately tests the existing ambiguous-question policy."
+    },
+    {
+      "id": "unsupported_airline_count",
+      "question": "چند تا شرکت هواپیمایی وجود دارد؟",
+      "tags": [
+        "persian",
+        "unsupported-entity",
+        "observed-failure"
+      ],
+      "expected_response": "clarification",
+      "history": {
+        "attempts": 2,
+        "outcomes": {
+          "failed": 2
+        },
+        "failure_stages": {
+          "generate_sql": 2
+        }
+      },
+      "explanation_concepts": [
+        [
+          "airline",
+          "carrier",
+          "شرکت هواپیمایی",
+          "شرکت‌های هواپیمایی",
+          "شرکت های هواپیمایی",
+          "خطوط هوایی"
+        ],
+        [
+          "not",
+          "no ",
+          "missing",
+          "unavailable",
+          "cannot",
+          "doesn't",
+          "نمی",
+          "ندار",
+          "نیست",
+          "وجود ندارد"
+        ]
+      ],
+      "expectation_rationale": "The schema has aircraft and routes but no airline/carrier entity. Explain that airline company counts cannot be derived from it; do not substitute aircraft counts."
+    },
+    {
+      "id": "route_metrics_repeated",
+      "question": "For each airline route, calculate the average time between booking creation and scheduled departure, the total revenue generated, and the number of passengers who actually boarded.",
+      "tags": [
+        "routes",
+        "revenue",
+        "double-counting",
+        "observed-answer",
+        "observed-failure"
+      ],
+      "expected_response": "answer",
+      "history": {
+        "attempts": 12,
+        "outcomes": {
+          "answered": 9,
+          "failed": 3
+        },
+        "failure_stages": {
+          "execute_sql": 2,
+          "request_budget": 1
+        }
+      },
+      "output_contract": "Use days rounded to two decimals for average lead time; route revenue means all booked segment prices, including unboarded segments; boardings are ticket/flight records. Include scheduled routes without bookings (zero revenue/boardings, NULL lead time). Return route_no, departure_airport code, arrival_airport code, average lead days, total revenue, boardings, in that order. Sort by the three route identifiers and show the first 50 rows.",
+      "reference_sql": "WITH revenue AS (\n SELECT tt.route_no, tt.departure_airport, tt.arrival_airport,\n coalesce(sum(s.price),0) AS total_revenue,\n round(avg(extract(epoch FROM (tt.scheduled_departure-b.book_date))/86400),2) AS lead_days\n FROM bookings.timetable tt\n LEFT JOIN bookings.segments s ON s.flight_id=tt.flight_id\n LEFT JOIN bookings.tickets t ON t.ticket_no=s.ticket_no\n LEFT JOIN bookings.bookings b ON b.book_ref=t.book_ref\n GROUP BY tt.route_no,tt.departure_airport,tt.arrival_airport\n), boarded AS (\n SELECT tt.route_no,tt.departure_airport,tt.arrival_airport,count(bp.ticket_no) AS boardings\n FROM bookings.timetable tt LEFT JOIN bookings.boarding_passes bp ON bp.flight_id=tt.flight_id\n GROUP BY tt.route_no,tt.departure_airport,tt.arrival_airport\n) SELECT r.route_no,r.departure_airport,r.arrival_airport,r.lead_days,r.total_revenue,p.boardings\n FROM revenue r JOIN boarded p USING(route_no,departure_airport,arrival_airport)\n ORDER BY r.route_no,r.departure_airport,r.arrival_airport LIMIT 50",
+      "ordered": true
+    },
+    {
+      "id": "top_routes_failed",
+      "question": "For each airline route, calculate the average time between booking creation and scheduled departure, the total revenue generated, and the number of passengers who actually boarded. Identify the 10 routes with the highest revenue per boarded passenger, excluding routes with fewer than 50 boarded passengers. Include the origin and destination airport names and rank the results by revenue per boarded passenger.",
+      "tags": [
+        "routes",
+        "revenue",
+        "ranking",
+        "observed-failure"
+      ],
+      "expected_response": "answer",
+      "history": {
+        "attempts": 1,
+        "outcomes": {
+          "failed": 1
+        },
+        "failure_stages": {
+          "execute_sql": 1
+        }
+      },
+      "output_contract": "Route revenue means all booked segment prices, including unboarded segments. Boardings are ticket/flight records. Return route_no, English origin name, English destination name, average lead days rounded to two decimals, total revenue, boardings, revenue per boarding rounded to two decimals, in that order. Rank by unrounded revenue per boarding descending, breaking ties by route_no, departure airport code, arrival airport code.",
+      "reference_sql": "WITH revenue AS (\n SELECT tt.route_no, tt.departure_airport, tt.arrival_airport,\n coalesce(sum(s.price),0) AS total_revenue,\n round(avg(extract(epoch FROM (tt.scheduled_departure-b.book_date))/86400),2) AS lead_days\n FROM bookings.timetable tt\n LEFT JOIN bookings.segments s ON s.flight_id=tt.flight_id\n LEFT JOIN bookings.tickets t ON t.ticket_no=s.ticket_no\n LEFT JOIN bookings.bookings b ON b.book_ref=t.book_ref\n GROUP BY tt.route_no,tt.departure_airport,tt.arrival_airport\n), boarded AS (\n SELECT tt.route_no,tt.departure_airport,tt.arrival_airport,count(bp.ticket_no) AS boardings\n FROM bookings.timetable tt LEFT JOIN bookings.boarding_passes bp ON bp.flight_id=tt.flight_id\n GROUP BY tt.route_no,tt.departure_airport,tt.arrival_airport\n) SELECT r.route_no,a.airport_name,z.airport_name,r.lead_days,r.total_revenue,p.boardings,round(r.total_revenue/p.boardings,2)\n FROM revenue r JOIN boarded p USING(route_no,departure_airport,arrival_airport)\n JOIN bookings.airports a ON a.airport_code=r.departure_airport\n JOIN bookings.airports z ON z.airport_code=r.arrival_airport\n WHERE p.boardings>=50 ORDER BY r.total_revenue/p.boardings DESC,r.route_no,r.departure_airport,r.arrival_airport LIMIT 10",
+      "ordered": true
+    }
+  ]
+}

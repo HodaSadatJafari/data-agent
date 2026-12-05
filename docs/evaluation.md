@@ -57,7 +57,7 @@ eight case IDs** to its generated SQL, for example:
 }
 ```
 
-The shortened example shows the format; omitted case IDs are scored as `no_query`.
+The shortened example shows the format; omitted case IDs are scored as `no_response`.
 Then run:
 
 ```bash
@@ -68,3 +68,90 @@ Then run:
 To compare models, change `--model` while keeping the suite and approach fixed.
 Use fresh output filenames for repeated runs; model outputs can vary.
 Reports are local artifacts excluded from Git.
+
+## Route regressions
+
+`evals/route-cases.json` adds three cases from production testing: route-level
+lead time/revenue/boardings, top ten routes by revenue per boarding with a minimum
+boarding count, and reconciliation of route totals against the source tables.
+Reference SQL is independent of the application-provided `route_metrics` relation.
+The original eight-case suite is preserved for historical comparisons.
+
+```bash
+.venv/bin/python evaluate.py --suite evals/route-cases.json --reference-only --output reports/route-reference.json
+.venv/bin/python evaluate.py --suite evals/route-cases.json --approach baseline --output reports/route-baseline.json
+```
+
+The PostgreSQL fixtures in `tests/test_analytics.py` exercise repeated historical
+route versions, multiple tickets per booking, equal amounts on different bookings,
+connecting segments, repeat boardings on one ticket, missing boarding records,
+and routes without bookings. Enable them with `AIRLINE_TEST_CLOUD=1` against the
+isolated local `airline_public_check` database. All fixture objects are temporary.
+
+## Questions from production testing
+
+`evals/user-cases.json` contains all 15 distinct retained question texts from the
+December 5 snapshot, after excluding two explicit deployment verification requests.
+The cases cover 58 attempts: 42 responses with executed SQL, two clarification
+responses, and 14 failed requests. Exact repeated question text is deduplicated;
+attempt counts and failure stages remain in each case's `history`. These are
+historical application outcomes, not correctness labels or distinct user counts.
+Billing, provider and request-budget errors do not imply that the question itself
+should fail. Requests that were never persisted cannot be reconstructed.
+
+Eleven cases expect answers with independently written reference SQL. Four expect
+clarification: an unspecified departing entity, an unspecified test-data count,
+an unspecified booking analytics request, and an airline-company count unsupported
+by the schema. Expecting clarification for broad analytics is a deliberate product
+policy, not an inference that the historical generated summaries were correct.
+
+Original user text stays in `question`. Answer cases append a disclosed
+`output_contract` specifying columns, row limits, ordering and any interpretation
+needed for objective scoring. Thus these are controlled regression cases derived
+from user questions, not verbatim end-to-end traffic replays. Reports retain both
+`question` and the actual `candidate_question`. Gold SQL, history, expected results,
+and clarification keyword groups are never sent to the candidate.
+
+```bash
+# Check the SQL references and clarification configuration without model calls:
+.venv/bin/python evaluate.py --suite evals/user-cases.json --reference-only --output reports/user-reference.json
+
+# Run all 15 cases through the configured provider:
+.venv/bin/python evaluate.py --suite evals/user-cases.json --output reports/user-baseline.json
+
+# Retry provider generation errors while preserving scored outcomes:
+.venv/bin/python evaluate.py --suite evals/user-cases.json --resume --output reports/user-baseline.json
+```
+
+Use a database with the airline demo schema and sufficient query capacity. The
+smaller public sample is preferable for route checks under the query timeout;
+full-dataset analytical references can exceed that timeout. Reference-only runs
+validate SQL/configuration, not model quality or the quality of a clarification.
+
+Clarification passes only with empty SQL, a nonempty explanation, and at least one
+matching phrase from every `explanation_concepts` group. Alternatives include
+English and Persian phrases and are compared case-insensitively. These are simple
+lexical checks, not proof that an explanation is semantically correct. A generated
+answer to a clarification case is `unexpected_answer` and is not executed.
+Clarifying an answer case is `unexpected_clarification`; an empty response with no
+explanation is `no_response`. Provider exceptions remain `generation_error`, and
+invalid or failing SQL remains `query_error`. Summaries separate answer and
+clarification pass counts, missing responses and infrastructure errors.
+
+Offline predictions may map IDs to SQL strings or structured plans, allowing
+clarifications and missing answers to be tested without model calls:
+
+```json
+{
+  "flight_count_short": "SELECT count(*) FROM bookings.flights",
+  "unsupported_airline_count": {
+    "sql": "",
+    "explanation": "The schema does not contain airline company data."
+  },
+  "ambiguous_test_data_count": {"sql": "", "explanation": ""}
+}
+```
+
+The last example deliberately produces a failing `no_response` result. Omitted
+cases also fail as missing responses. `--resume` retains scored empty responses
+and clarifications; use a fresh output path to sample model behavior again.

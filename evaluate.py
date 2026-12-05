@@ -27,6 +27,13 @@ from llm import create_client, response_options
 
 ROW_LIMIT = 1000
 ERRORS = (ValueError, psycopg.Error, OpenAIError, sqlglot.errors.SqlglotError)
+GRADING = {
+    "numeric_absolute_tolerance": "0.000001",
+    "row_limit": ROW_LIMIT,
+    "column_aliases_ignored": True,
+    "duplicates_preserved": True,
+    "clarification_policy": "empty SQL, nonempty explanation, all concept groups matched case-insensitively",
+}
 
 
 def digest(value):
@@ -124,11 +131,42 @@ def compare_reports(first, second):
     return {"fixed": fixed, "regressed": regressed}
 
 
+def candidate_question(case):
+    """Only the original question and an explicit output contract reach the model."""
+    contract = case.get("output_contract")
+    return case["question"] + (
+        f"\n\nEvaluation output requirements: {contract}" if contract else ""
+    )
+
+
+def check_clarification(explanation, concepts):
+    if not isinstance(explanation, str) or not explanation.strip():
+        return False
+    explanation = explanation.casefold()
+    return all(
+        any(word.casefold() in explanation for word in group) for group in concepts
+    )
+
+
 def run_evaluation(conn, schema, suite, approach, candidate, previous=None):
     """candidate sees only the question, never reference SQL or expected results."""
     references = {}
     # Validate all reference queries before making any paid model requests.
     for case in suite["cases"]:
+        response = case.get("expected_response", "answer")
+        if response not in ("answer", "clarification"):
+            raise ValueError(f"Unknown expected response for {case['id']}: {response}")
+        if response == "clarification":
+            concepts = case.get("explanation_concepts", [])
+            if not isinstance(concepts, list) or any(
+                not isinstance(group, list)
+                or not group
+                or any(not isinstance(word, str) or not word.strip() for word in group)
+                for group in concepts
+            ):
+                raise ValueError(f"Invalid explanation concepts for {case['id']}.")
+            references[case["id"]] = None
+            continue
         _, expected = execute_query(
             conn, case["reference_sql"], schema["objects"], ROW_LIMIT
         )
@@ -143,7 +181,9 @@ def run_evaluation(conn, schema, suite, approach, candidate, previous=None):
         references[case["id"]] = expected
 
     canonical_references = {
-        case["id"]: {
+        case["id"]: None
+        if references[case["id"]] is None
+        else {
             **references[case["id"]],
             "rows": references[case["id"]]["rows"]
             if case["ordered"]
@@ -166,13 +206,14 @@ def run_evaluation(conn, schema, suite, approach, candidate, previous=None):
             ("database", database),
             ("reference_sha256", digest(canonical_references)),
             ("approach", approach),
+            ("grading", GRADING),
         ):
             if previous[field] != value:
                 raise ValueError(f"Cannot resume: different {field}.")
         completed = {
-            item["id"]: item
+            item["id"]: {"expected_response": "answer", **item}
             for item in previous["results"]
-            if item["sql"] is not None or item["status"] == "reference_ok"
+            if item["status"] != "generation_error"
         }
 
     results = []
@@ -187,8 +228,11 @@ def run_evaluation(conn, schema, suite, approach, candidate, previous=None):
         item = {
             "id": case["id"],
             "question": case["question"],
+            "candidate_question": candidate_question(case),
             "tags": case["tags"],
-            "reference_sql": case["reference_sql"],
+            "expected_response": case.get("expected_response", "answer"),
+            "history": case.get("history"),
+            "reference_sql": case.get("reference_sql"),
             "expected": references[case["id"]],
             "sql": None,
             "passed": False,
@@ -198,11 +242,39 @@ def run_evaluation(conn, schema, suite, approach, candidate, previous=None):
         else:
             stage = "generation"
             try:
-                proposal = candidate(case["id"], case["question"])
-                item.update(proposal)
+                proposal = candidate(case["id"], candidate_question(case))
+                if proposal is not None:
+                    if not isinstance(proposal, dict):
+                        raise ValueError("Candidate must return a plan object or None.")
+                    item.update(
+                        {
+                            key: proposal[key]
+                            for key in ("sql", "explanation", "usage")
+                            if key in proposal
+                        }
+                    )
                 stage = "query"
+                if item["sql"] is not None and not isinstance(item["sql"], str):
+                    raise ValueError("Candidate SQL must be a string or None.")
                 if not item["sql"] or not item["sql"].strip():
-                    item["status"] = "no_query"
+                    explanation = item.get("explanation")
+                    if not isinstance(explanation, str) or not explanation.strip():
+                        item["status"] = "no_response"
+                    elif item["expected_response"] == "clarification":
+                        item["passed"] = check_clarification(
+                            explanation, case.get("explanation_concepts", [])
+                        )
+                        item["status"] = (
+                            "clarification_match"
+                            if item["passed"]
+                            else "clarification_mismatch"
+                        )
+                    else:
+                        item["status"] = "unexpected_clarification"
+                elif item["expected_response"] == "clarification":
+                    # Do not execute an invented answer to an unsupported or
+                    # ambiguous question merely to establish that it is wrong.
+                    item["status"] = "unexpected_answer"
                 else:
                     normalized, actual = execute_query(
                         conn, item["sql"], schema["objects"], ROW_LIMIT
@@ -226,12 +298,7 @@ def run_evaluation(conn, schema, suite, approach, candidate, previous=None):
         "database": database,
         "reference_sha256": digest(canonical_references),
         "approach": approach,
-        "grading": {
-            "numeric_absolute_tolerance": "0.000001",
-            "row_limit": ROW_LIMIT,
-            "column_aliases_ignored": True,
-            "duplicates_preserved": True,
-        },
+        "grading": GRADING.copy(),
         "summary": {
             "passed": passed,
             "total": len(results),
@@ -239,6 +306,21 @@ def run_evaluation(conn, schema, suite, approach, candidate, previous=None):
                 item["status"] == "generation_error" for item in results
             ),
             "query_errors": sum(item["status"] == "query_error" for item in results),
+            "no_responses": sum(item["status"] == "no_response" for item in results),
+            "answer_cases": sum(
+                item["expected_response"] == "answer" for item in results
+            ),
+            "answer_passed": sum(
+                item["passed"] and item["expected_response"] == "answer"
+                for item in results
+            ),
+            "clarification_cases": sum(
+                item["expected_response"] == "clarification" for item in results
+            ),
+            "clarification_passed": sum(
+                item["passed"] and item["expected_response"] == "clarification"
+                for item in results
+            ),
             "accuracy": passed / len(results) if results else 0,
         },
         "results": results,
@@ -304,14 +386,18 @@ def main():
             if args.predictions:
                 predictions = json.loads(args.predictions.read_text())
                 if not isinstance(predictions, dict) or any(
-                    not isinstance(sql, str) for sql in predictions.values()
+                    not isinstance(plan, (str, dict)) for plan in predictions.values()
                 ):
-                    raise ValueError("Predictions must map case IDs to SQL strings.")
+                    raise ValueError(
+                        "Predictions must map case IDs to SQL strings or plan objects."
+                    )
                 if set(predictions) - set(ids):
                     raise ValueError("Predictions contain unknown case IDs.")
-                candidate = lambda case_id, question: {
-                    "sql": predictions.get(case_id, "")
-                }
+
+                def candidate(case_id, question):
+                    plan = predictions.get(case_id, "")
+                    return {"sql": plan} if isinstance(plan, str) else plan
+
                 approach = args.predictions.stem
             elif not args.reference_only:
                 client = create_client(max_retries=2)

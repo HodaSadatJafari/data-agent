@@ -1,0 +1,41 @@
+{
+  "name": "airline-route-v1",
+  "description": "Route regressions from production tester questions. Independent reference SQL uses ticket/flight segment prices and boardings; no inferred currency. All dates use UTC.",
+  "cases": [
+    {
+      "id": "route_pg0001_metrics",
+      "tags": [
+        "route",
+        "revenue",
+        "double-counting",
+        "boarding"
+      ],
+      "question": "For route PG0001, return route_no, average booking-to-departure lead time in days rounded to two decimals, total revenue from booked segment prices, and boarded passenger count (ticket/flight boardings). Include unboarded segments in revenue. Sort by route_no, departure airport code, arrival airport code.",
+      "reference_sql": "SELECT tt.route_no,\n round(avg(extract(epoch FROM (tt.scheduled_departure-b.book_date))/86400),2),\n sum(s.price), count(bp.ticket_no)\n FROM bookings.timetable tt\n JOIN bookings.segments s ON s.flight_id=tt.flight_id\n JOIN bookings.tickets t ON t.ticket_no=s.ticket_no\n JOIN bookings.bookings b ON b.book_ref=t.book_ref\n LEFT JOIN bookings.boarding_passes bp ON bp.flight_id=s.flight_id AND bp.ticket_no=s.ticket_no\n WHERE tt.route_no='PG0001'\n GROUP BY tt.route_no, tt.departure_airport, tt.arrival_airport\n ORDER BY tt.route_no, tt.departure_airport, tt.arrival_airport",
+      "ordered": true
+    },
+    {
+      "id": "top_route_revenue_per_boarding",
+      "tags": [
+        "route",
+        "revenue",
+        "ranking",
+        "boarding"
+      ],
+      "question": "Identify the 10 routes with the highest revenue per boarded passenger, excluding routes with fewer than 50 boardings. Revenue means all booked segment prices, including unboarded segments. Boardings are ticket/flight records. Return route_no, English origin airport name, English destination airport name, average booking-to-departure days rounded to two decimals, total revenue, boardings, revenue per boarding rounded to two decimals. Rank by the unrounded ratio descending, breaking ties by route_no, departure airport code and arrival airport code.",
+      "reference_sql": "WITH revenue AS (\n SELECT tt.route_no, tt.departure_airport, tt.arrival_airport,\n sum(s.price) AS total_revenue,\n round(avg(extract(epoch FROM (tt.scheduled_departure-b.book_date))/86400),2) AS lead_days\n FROM bookings.timetable tt JOIN bookings.segments s ON s.flight_id=tt.flight_id\n JOIN bookings.tickets t ON t.ticket_no=s.ticket_no\n JOIN bookings.bookings b ON b.book_ref=t.book_ref\n GROUP BY tt.route_no, tt.departure_airport, tt.arrival_airport\n ), boarded AS (\n SELECT tt.route_no, tt.departure_airport, tt.arrival_airport, count(*) AS boardings\n FROM bookings.timetable tt JOIN bookings.boarding_passes bp ON bp.flight_id=tt.flight_id\n GROUP BY tt.route_no, tt.departure_airport, tt.arrival_airport\n )\n SELECT r.route_no, a.airport_name, z.airport_name, r.lead_days,\n r.total_revenue, p.boardings, round(r.total_revenue/p.boardings,2)\n FROM revenue r JOIN boarded p USING(route_no, departure_airport, arrival_airport)\n JOIN bookings.airports a ON a.airport_code=r.departure_airport\n JOIN bookings.airports z ON z.airport_code=r.arrival_airport\n WHERE p.boardings>=50\n ORDER BY r.total_revenue/p.boardings DESC, r.route_no, r.departure_airport, r.arrival_airport\n LIMIT 10",
+      "ordered": true
+    },
+    {
+      "id": "route_revenue_reconciles",
+      "tags": [
+        "route",
+        "revenue",
+        "reconciliation"
+      ],
+      "question": "Across all routes, return one row with the sum of route revenues and sum of boarded passenger counts, in that order. Route revenue means the sum of all booked segment prices. Count each ticket/flight boarding once, including repeated boardings by the same ticket on different flights.",
+      "reference_sql": "SELECT (SELECT sum(price) FROM bookings.segments), (SELECT count(*) FROM bookings.boarding_passes)",
+      "ordered": false
+    }
+  ]
+}

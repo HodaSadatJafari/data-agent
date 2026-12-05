@@ -133,7 +133,10 @@ class DatabaseTests(unittest.TestCase):
         self.schema = inspect_database(self.conn)
 
     def test_schema_and_known_count(self):
-        self.assertEqual(len(self.schema["objects"]), 12)
+        self.assertEqual(len(self.schema["objects"]), 13)
+        self.assertEqual(
+            self.schema["objects"]["route_metrics"]["kind"], "application view"
+        )
         _, result = execute_query(
             self.conn, "SELECT count(*) FROM bookings.flights", self.schema["objects"]
         )

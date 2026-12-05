@@ -40,6 +40,7 @@ from airline import (
     inspect_database,
     summarize_result,
 )
+from analytics import AnalyticsError
 from config import (
     llm_key_name,
     llm_label,
@@ -80,6 +81,12 @@ def api_error_details(exc):
 
 def friendly_error(exc):
     provider = llm_label()
+    if isinstance(exc, AnalyticsError):
+        return (
+            "The generated query could double-count amounts or passengers, so it was not run. "
+            "Please try rephrasing your question.",
+            422,
+        )
     if isinstance(exc, RateLimitError):
         if exc.code in (
             "credit_balance_exhausted",

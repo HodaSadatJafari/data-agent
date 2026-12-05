@@ -114,7 +114,8 @@ migration described in the deployment instructions.
 ## Evaluate and develop
 
 See [evaluation instructions](docs/evaluation.md) for the eight reference cases,
-model/approach comparisons, offline predictions, and resumable reports.
+three route regressions, 15 user-question cases (including failures and
+clarifications), model/approach comparisons, offline predictions, and resumable reports.
 See [deployment instructions](docs/deployment.md) for Neon provisioning and Vercel.
 
 ```bash
@@ -136,6 +137,20 @@ uv run ruff check --select I,F401 .
 ## Database notes
 
 - Use `timetable` to join flights with routes; route validity periods matter.
+- For route financial/boarding analytics, use the application-provided
+  `bookings.route_metrics` relation. It sums segment prices once per ticket/flight,
+  counts boardings once per ticket/flight, and averages booking lead time in days
+  per booked segment. Revenue includes unboarded segments. It includes scheduled
+  routes without bookings (zero revenue/boardings, NULL lead time), with one row
+  per route number and origin/destination codes.
+- `route_metrics` is expanded into a tested subquery by the SQL executor; it is
+  not a physical database view and requires no migration. Returned SQL shows the
+  expanded definition. Its definition fingerprint is included in schema metadata
+  so evaluations cannot silently compare different metric implementations.
+- Validation rejects raw `routes` joins to flight data, sums of booking totals across
+  ticket/segment joins, and `SUM(DISTINCT total_amount)`. Use `timetable`, segment
+  prices, or a separate booking aggregation instead. These targeted checks do
+  not establish correctness of arbitrary generated SQL.
 - Use the English `airports` and `airplanes` views for translated names.
 - Relative-date questions use `bookings.now()`, whose reference time is
   `2025-12-01 00:00:00 UTC`.
@@ -143,6 +158,7 @@ uv run ruff check --select I,F401 .
 
 Source layout: `airline.py` contains SQL generation and execution, `web.py` the
 Flask interface, `storage.py` persistence, `config.py` shared settings, `llm.py`
-provider configuration, and
-`evaluate.py` the comparison runner. Provisioning and export helpers live in
+provider configuration, `analytics.py` the trusted route relation and aggregation
+checks, and `evaluate.py`
+the comparison runner. Provisioning and export helpers live in
 `scripts/`. Database dumps, credentials, caches, and reports are ignored by Git.
